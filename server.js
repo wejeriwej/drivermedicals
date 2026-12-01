@@ -1824,6 +1824,162 @@ async function backfillUpcomingCalendarEvents() {
   }
 }
 
+const whatsappConfig = {
+  accessToken: process.env.WHATSAPP_ACCESS_TOKEN?.trim(),
+  phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
+  templateName: process.env.WHATSAPP_TEMPLATE_NAME?.trim() || "appointment_reminder",
+  language: process.env.WHATSAPP_TEMPLATE_LANGUAGE?.trim() || "en_GB"
+};
+
+function whatsappConfigured() {
+  return Boolean(whatsappConfig.accessToken && whatsappConfig.phoneNumberId);
+}
+
+function normaliseWhatsappNumber(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (digits.startsWith("00")) return digits.slice(2);
+  if (digits.startsWith("0")) return `44${digits.slice(1)}`;
+  return digits;
+}
+
+function londonParts(instant) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(instant);
+  return Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+}
+
+function londonLocalInstant(date, time) {
+  const timeMatch = /^(\d{1,2}):(\d{2})(am|pm)$/i.exec(String(time || "").trim());
+  if (!isDateKey(date) || !timeMatch) throw new Error("Appointment has an invalid date or time");
+  const [year, month, day] = date.split("-").map(Number);
+  let hour = Number(timeMatch[1]) % 12;
+  if (timeMatch[3].toLowerCase() === "pm") hour += 12;
+  const desired = Date.UTC(year, month - 1, day, hour, Number(timeMatch[2]), 0);
+  let candidate = new Date(desired);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const actual = londonParts(candidate);
+    const represented = Date.UTC(Number(actual.year), Number(actual.month) - 1, Number(actual.day), Number(actual.hour), Number(actual.minute), Number(actual.second));
+    candidate = new Date(candidate.getTime() + desired - represented);
+  }
+  return candidate;
+}
+
+function appointmentReminderSchedule(appointment) {
+  const appointmentAt = londonLocalInstant(appointment.date, appointment.time);
+  const previousDate = dateFromKey(appointment.date);
+  previousDate.setUTCDate(previousDate.getUTCDate() - 1);
+  const eveningAt = londonLocalInstant(dateKey(previousDate), "9:00pm");
+  return {
+    appointmentAt,
+    evening: { at: eveningAt, expiresAt: new Date(appointmentAt.getTime() - 3 * 60 * 60 * 1000), timing: "tomorrow" },
+    threeHour: { at: new Date(appointmentAt.getTime() - 3 * 60 * 60 * 1000), expiresAt: appointmentAt, timing: "in 3 hours" }
+  };
+}
+
+async function sendWhatsappAppointmentReminder(appointment, timing) {
+  const recipient = normaliseWhatsappNumber(appointment.phone);
+  if (recipient.length < 10 || recipient.length > 15) throw new Error("Customer phone number is invalid for WhatsApp");
+  const response = await fetch(`https://graph.facebook.com/v27.0/${encodeURIComponent(whatsappConfig.phoneNumberId)}/messages`, {
+    method: "POST",
+    timeout: 10000,
+    headers: {
+      authorization: `Bearer ${whatsappConfig.accessToken}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: recipient,
+      type: "template",
+      template: {
+        name: whatsappConfig.templateName,
+        language: { code: whatsappConfig.language },
+        components: [{
+          type: "body",
+          parameters: [
+            { type: "text", text: String(appointment.firstName || "there") },
+            { type: "text", text: displayAppointmentDate(appointment.date) },
+            { type: "text", text: String(appointment.time) },
+            { type: "text", text: clinicDetails(appointment.clinic).address },
+            { type: "text", text: timing }
+          ]
+        }]
+      }
+    })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`WhatsApp API returned ${response.status}: ${JSON.stringify(result).slice(0, 500)}`);
+  return result.messages?.[0]?.id || null;
+}
+
+async function claimWhatsappReminder(appointmentRef, reminderKey, now) {
+  return admin.firestore().runTransaction(async transaction => {
+    const snapshot = await transaction.get(appointmentRef);
+    if (!snapshot.exists) return null;
+    const current = snapshot.data();
+    if (current.status !== "confirmed" || current.whatsappReminderConsent !== true) return null;
+    const state = current.whatsappReminders?.[reminderKey];
+    if (state?.status === "sent") return null;
+    const claimedAt = state?.claimedAt?.toMillis?.() || 0;
+    if (state?.status === "sending" && claimedAt > now.getTime() - 10 * 60 * 1000) return null;
+    transaction.set(appointmentRef, {
+      whatsappReminders: {
+        [reminderKey]: { status: "sending", claimedAt: admin.firestore.Timestamp.fromDate(now) }
+      }
+    }, { merge: true });
+    return current;
+  });
+}
+
+async function processAppointmentReminders(now = new Date()) {
+  if (!whatsappConfigured()) return { configured: false, sent: 0, failed: 0 };
+  const snapshot = await admin.firestore().collection("appointments").get();
+  let sent = 0;
+  let failed = 0;
+  for (const document of snapshot.docs) {
+    const appointment = document.data();
+    if (appointment.status !== "confirmed" || appointment.whatsappReminderConsent !== true) continue;
+    let schedule;
+    try { schedule = appointmentReminderSchedule(appointment); } catch (_) { continue; }
+    for (const [reminderKey, reminder] of Object.entries({ evening: schedule.evening, threeHour: schedule.threeHour })) {
+      if (now < reminder.at || now >= reminder.expiresAt) continue;
+      const claimed = await claimWhatsappReminder(document.ref, reminderKey, now);
+      if (!claimed) continue;
+      try {
+        const messageId = await sendWhatsappAppointmentReminder(claimed, reminder.timing);
+        await document.ref.set({ whatsappReminders: { [reminderKey]: {
+          status: "sent", messageId, sentAt: admin.firestore.FieldValue.serverTimestamp()
+        } } }, { merge: true });
+        sent += 1;
+      } catch (error) {
+        failed += 1;
+        await document.ref.set({ whatsappReminders: { [reminderKey]: {
+          status: "failed", error: String(error.message || error).slice(0, 500),
+          lastAttemptAt: admin.firestore.FieldValue.serverTimestamp()
+        } } }, { merge: true }).catch(() => {});
+        console.error(`WhatsApp ${reminderKey} reminder failed for ${document.id}:`, error.message);
+      }
+    }
+  }
+  return { configured: true, sent, failed };
+}
+
+app.post("/api/tasks/process-appointment-reminders", async (req, res) => {
+  const configuredSecret = process.env.REMINDER_CRON_SECRET?.trim();
+  if (!configuredSecret || req.get("authorization") !== `Bearer ${configuredSecret}`) {
+    return res.status(401).json({ error: "Unauthorised" });
+  }
+  try {
+    res.json(await processAppointmentReminders());
+  } catch (error) {
+    console.error("Appointment reminder task failed:", error);
+    res.status(500).json({ error: "Unable to process appointment reminders" });
+  }
+});
+
 async function sendAppointmentEmails(appointment, appointmentRef) {
   const discount = Number(appointment.discountAmount || 0);
   const discountRow = discount > 0
@@ -1942,10 +2098,10 @@ app.post("/api/create-booking-checkout", async (req, res) => {
   }
   const {
     medicalType, clinic, date, time, firstName, lastName,
-    email, phone, addressLine1, addressLine2, city, postcode, council, paymentChoice
+    email, phone, addressLine1, addressLine2, city, postcode, council, paymentChoice, whatsappReminderConsent
   } = req.body;
 
-  if (!medicalType || !clinic || !date || !time || !firstName || !lastName || !email || !phone) {
+  if (!medicalType || !clinic || !date || !time || !firstName || !lastName || !email || !phone || whatsappReminderConsent !== true) {
     return res.status(400).json({ error: "Please complete every required booking field" });
   }
   const availability = await getClinicAvailabilityConfig();
@@ -1962,6 +2118,7 @@ app.post("/api/create-booking-checkout", async (req, res) => {
   const expiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + 31 * 60 * 1000);
   const appointmentData = {
     medicalType, clinic: clinicDetails(clinic).name, clinicId: selectedClinic, date, time, firstName, lastName, email, phone,
+    whatsappReminderConsent: whatsappReminderConsent === true,
     addressLine1: addressLine1 || null, addressLine2: addressLine2 || null, city: city || null, postcode: postcode || null,
     council: council || null,
     paymentChoice,
@@ -2129,10 +2286,11 @@ app.post("/api/book-appointment", async (req, res) => {
       addressLine2,
       city,
       postcode,
-      council
+      council,
+      whatsappReminderConsent
     } = req.body;
     
-    if (!date || !time || !email || !firstName || !lastName || !clinic || !phone) {
+    if (!date || !time || !email || !firstName || !lastName || !clinic || !phone || whatsappReminderConsent !== true) {
       console.error("❌ Missing required fields:", { date, time, email, firstName, lastName, clinic, phone, postcode });
       return res.status(400).json({ error: "Missing required fields" });
     }
@@ -2159,6 +2317,7 @@ app.post("/api/book-appointment", async (req, res) => {
       lastName,
       email,
       phone,
+      whatsappReminderConsent: true,
       addressLine1: addressLine1 || null,
       addressLine2: addressLine2 || null,
       city: city || null,
@@ -2231,5 +2390,11 @@ const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`✅ Server running on http://localhost:${port}`);
   setTimeout(() => backfillUpcomingCalendarEvents(), 5000);
+  if (whatsappConfigured()) {
+    setTimeout(() => processAppointmentReminders().catch(error => console.error("Initial appointment reminder task failed:", error)), 10000);
+    setInterval(() => processAppointmentReminders().catch(error => console.error("Appointment reminder task failed:", error)), 60000).unref();
+  } else {
+    console.warn("WhatsApp appointment reminders are awaiting API credentials");
+  }
 });
 
