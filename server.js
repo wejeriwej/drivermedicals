@@ -28,7 +28,7 @@ const bookingAdminEmails = [...new Set([
 ])].filter(email => email.toLowerCase() !== "zak.francillon@gmail.com");
 const bookingSenderEmail = process.env.BREVO_SENDER_EMAIL || process.env.GMAIL_USER;
 
-async function sendBookingEmail({ to, subject, html }) {
+async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Medicals" }) {
   const recipients = Array.isArray(to) ? to : [to];
 
   // Render cannot reliably establish Gmail SMTP connections. Prefer Brevo's
@@ -43,7 +43,7 @@ async function sendBookingEmail({ to, subject, html }) {
         accept: "application/json"
       },
       body: JSON.stringify({
-        sender: { name: "Pro Driver Medicals", email: bookingSenderEmail },
+        sender: { name: senderName, email: bookingSenderEmail },
         to: recipients.map(email => ({ email })),
         subject,
         htmlContent: html
@@ -60,7 +60,7 @@ async function sendBookingEmail({ to, subject, html }) {
   if (bookingEmailTransport) {
     return bookingEmailTransport.sendMail({
       to: recipients,
-      from: `Pro Driver Medicals <${process.env.GMAIL_USER}>`,
+      from: { name: senderName, address: process.env.GMAIL_USER },
       subject,
       html
     });
@@ -2028,6 +2028,7 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
           && recipient.toLowerCase() === "admin.prodrivermedicals@gmail.com";
         await sendBookingEmail({
           to: recipient,
+          senderName: isLeicesterAdmin ? "PDM Leicester" : "Pro Driver Medicals",
           subject: genericSubject,
           html: bookingEmailHtml({
             title: isLeicesterAdmin
