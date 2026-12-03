@@ -1659,7 +1659,10 @@ function gpRequestTemplate(appointment, records) {
 
 function recordsRequestHtml(appointment, records) {
   const request = gpRequestTemplate(appointment, records);
-  return `<div class="email-records"><h3>How to request your records from your GP</h3><ol><li>Contact your GP surgery by phone, email or online portal and request: <strong>${escapeHtml(records.level)}</strong>.</li><li>Give your full name, date of birth, address and NHS number if known.</li><li>Ask the surgery to provide the records in time for your appointment; it can take up to 28 days.</li><li>Bring a digital or printed copy with you.</li></ol><p style="margin:18px 0 0;"><a href="${request.href}" style="display:inline-block;padding:11px 15px;border-radius:7px;background:#0d5d48;color:#fff;font-weight:700;text-decoration:none;">Open email app to request records →</a></p></div>`;
+  const appAlternative = String(appointment.council || "").toLowerCase().includes("wolverhampton")
+    ? "<p>Alternatively you can download the NHS app, login with your details and ensure that your GP is linked and contains your full medical records to view</p>"
+    : "";
+  return `<div class="email-records"><h3>How to request your records from your GP</h3><ol><li>Contact your GP surgery by phone, email or online portal and request: <strong>${escapeHtml(records.level)}</strong>.</li><li>Give your full name, date of birth, address and NHS number if known.</li><li>Ask the surgery to provide the records in time for your appointment; it can take up to 28 days.</li><li>Bring a digital or printed copy with you.</li></ol>${appAlternative}<p style="margin:18px 0 0;"><a href="${request.href}" style="display:inline-block;padding:11px 15px;border-radius:7px;background:#0d5d48;color:#fff;font-weight:700;text-decoration:none;">Open email app to request records →</a></p></div>`;
 }
 
 function recordsRequirementHtml(appointment, records) {
@@ -2015,21 +2018,32 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
   }
   try {
     if (!adminSent) {
-      await sendBookingEmail({
-        to: bookingAdminEmails,
-        subject: clinic.id === "leicester"
-          ? "Pro Driver Medicals - Leicester"
-          : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment booking" : "New appointment booking – pay at clinic",
-        html: bookingEmailHtml({
-          title: clinic.id === "leicester"
-            ? "Pro Driver Medicals - Leicester"
-            : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
-          preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,
-          content: `${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
-        })
-      });
-      adminSent = true;
-      await appointmentRef.update({ adminConfirmationEmailSent: true });
+      const sentRecipients = new Set(appointment.adminConfirmationEmailRecipientsSent || []);
+      const genericSubject = Number(appointment.paidAmount || 0) > 0
+        ? "New paid appointment booking"
+        : "New appointment booking – pay at clinic";
+      for (const recipient of bookingAdminEmails) {
+        if (sentRecipients.has(recipient.toLowerCase())) continue;
+        const isLeicesterAdmin = clinic.id === "leicester"
+          && recipient.toLowerCase() === "admin.prodrivermedicals@gmail.com";
+        await sendBookingEmail({
+          to: recipient,
+          subject: genericSubject,
+          html: bookingEmailHtml({
+            title: isLeicesterAdmin
+              ? "PDM Leicester"
+              : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
+            preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,
+            content: `${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
+          })
+        });
+        sentRecipients.add(recipient.toLowerCase());
+        await appointmentRef.update({
+          adminConfirmationEmailRecipientsSent: admin.firestore.FieldValue.arrayUnion(recipient.toLowerCase())
+        });
+      }
+      adminSent = bookingAdminEmails.every(recipient => sentRecipients.has(recipient.toLowerCase()));
+      if (adminSent) await appointmentRef.update({ adminConfirmationEmailSent: true });
     }
   } catch (adminEmailError) {
     console.error("Admin appointment email failed:", adminEmailError.message);
