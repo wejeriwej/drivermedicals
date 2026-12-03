@@ -22,7 +22,7 @@ const bookingEmailTransport = process.env.GMAIL_USER && process.env.GMAIL_APP_PA
     })
   : null;
 const bookingAdminEmails = [...new Set([
-  "zak.francillon@gmail.com",
+  "Abka-1@hotmail.com",
   "admin.prodrivermedicals@gmail.com",
   ...(process.env.BOOKING_ADMIN_EMAIL || "").split(",").map(email => email.trim()).filter(Boolean)
 ])];
@@ -1729,17 +1729,20 @@ async function syncAppointmentCalendarEvent(appointment, appointmentRef) {
     const durationMinutes = clinic.id === "leicester" ? 20 : 30;
     const eventId = calendarEventId(appointmentRef);
     const description = [
+      clinic.id === "leicester" ? "Leicester clinic appointment" : null,
       `Customer: ${appointment.firstName} ${appointment.lastName}`,
       `Phone: ${appointment.phone}`,
       `Email: ${appointment.email}`,
       `Medical: ${appointment.medicalType}`,
       appointment.council ? `Licensing authority: ${appointment.council}` : null,
-      `Payment: ${Number(appointment.paidAmount || 0) > 0 ? `£${(Number(appointment.paidAmount) / 100).toFixed(2)} paid` : "Pay at clinic"}`
+      `Payment: ${Number(appointment.paidAmount || 0) > 0 ? `£${(Number(appointment.paidAmount) / 100).toFixed(2)} paid` : "Pay at clinic"}`,
+      clinic.id === "leicester" ? "Attendance: ☐ Yes  ☐ No\nResult: ☐ Pass  ☐ Fail\nNotes: ______________________________" : null
     ].filter(Boolean).join("\n");
     const event = {
       id: eventId,
       summary: `Driver medical – ${appointment.firstName} ${appointment.lastName}`,
       description,
+      ...(clinic.id === "leicester" ? { colorId: "5" } : {}),
       location: clinic.address,
       start: {
         dateTime: calendarDateTime(appointment.date, appointment.time),
@@ -2014,9 +2017,13 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
     if (!adminSent) {
       await sendBookingEmail({
         to: bookingAdminEmails,
-        subject: Number(appointment.paidAmount || 0) > 0 ? "New paid appointment booking" : "New appointment booking – pay at clinic",
+        subject: clinic.id === "leicester"
+          ? "Pro Driver Medicals - Leicester"
+          : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment booking" : "New appointment booking – pay at clinic",
         html: bookingEmailHtml({
-          title: Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
+          title: clinic.id === "leicester"
+            ? "Pro Driver Medicals - Leicester"
+            : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
           preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,
           content: `${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
         })
