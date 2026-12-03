@@ -1366,6 +1366,11 @@ function clinicId(value) {
   return String(value || "").toLowerCase().includes("leicester") ? "leicester" : "greenwich";
 }
 
+function requiresLicensingCouncil(medicalType) {
+  const value = String(medicalType || "").toLowerCase();
+  return value.includes("taxi") || value.includes("private-hire") || value.includes("private hire");
+}
+
 function clinicDetails(value) {
   return CLINICS[clinicId(value)];
 }
@@ -2126,6 +2131,9 @@ app.post("/api/create-booking-checkout", async (req, res) => {
   if (!medicalType || !clinic || !date || !time || !firstName || !lastName || !email || !phone) {
     return res.status(400).json({ error: "Please complete every required booking field" });
   }
+  if (requiresLicensingCouncil(medicalType) && !String(council || "").trim()) {
+    return res.status(400).json({ error: "Please choose the council that issued your taxi or private-hire licence" });
+  }
   const availability = await getClinicAvailabilityConfig();
   const selectedClinic = clinicId(clinic);
   if (!isBookableAppointment(date, time, availability, selectedClinic)) {
@@ -2315,6 +2323,9 @@ app.post("/api/book-appointment", async (req, res) => {
     if (!date || !time || !email || !firstName || !lastName || !clinic || !phone) {
       console.error("❌ Missing required fields:", { date, time, email, firstName, lastName, clinic, phone, postcode });
       return res.status(400).json({ error: "Missing required fields" });
+    }
+    if (requiresLicensingCouncil(medicalType) && !String(council || "").trim()) {
+      return res.status(400).json({ error: "Please choose the council that issued your taxi or private-hire licence" });
     }
 
     const availability = await getClinicAvailabilityConfig();
