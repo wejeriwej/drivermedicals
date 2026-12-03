@@ -2108,7 +2108,7 @@ app.post("/api/create-booking-checkout", async (req, res) => {
     email, phone, addressLine1, addressLine2, city, postcode, council, paymentChoice, whatsappReminderConsent
   } = req.body;
 
-  if (!medicalType || !clinic || !date || !time || !firstName || !lastName || !email || !phone || whatsappReminderConsent !== true) {
+  if (!medicalType || !clinic || !date || !time || !firstName || !lastName || !email || !phone) {
     return res.status(400).json({ error: "Please complete every required booking field" });
   }
   const availability = await getClinicAvailabilityConfig();
@@ -2297,7 +2297,7 @@ app.post("/api/book-appointment", async (req, res) => {
       whatsappReminderConsent
     } = req.body;
     
-    if (!date || !time || !email || !firstName || !lastName || !clinic || !phone || whatsappReminderConsent !== true) {
+    if (!date || !time || !email || !firstName || !lastName || !clinic || !phone) {
       console.error("❌ Missing required fields:", { date, time, email, firstName, lastName, clinic, phone, postcode });
       return res.status(400).json({ error: "Missing required fields" });
     }
@@ -2324,7 +2324,7 @@ app.post("/api/book-appointment", async (req, res) => {
       lastName,
       email,
       phone,
-      whatsappReminderConsent: true,
+      whatsappReminderConsent: whatsappReminderConsent === true,
       addressLine1: addressLine1 || null,
       addressLine2: addressLine2 || null,
       city: city || null,
