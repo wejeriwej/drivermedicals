@@ -25,7 +25,7 @@ const bookingAdminEmails = [...new Set([
   "Abka-1@hotmail.com",
   "admin.prodrivermedicals@gmail.com",
   ...(process.env.BOOKING_ADMIN_EMAIL || "").split(",").map(email => email.trim()).filter(Boolean)
-])];
+])].filter(email => email.toLowerCase() !== "zak.francillon@gmail.com");
 const bookingSenderEmail = process.env.BREVO_SENDER_EMAIL || process.env.GMAIL_USER;
 
 async function sendBookingEmail({ to, subject, html }) {
