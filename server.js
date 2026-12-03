@@ -2125,7 +2125,7 @@ app.post("/api/create-booking-checkout", async (req, res) => {
   const expiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + 31 * 60 * 1000);
   const appointmentData = {
     medicalType, clinic: clinicDetails(clinic).name, clinicId: selectedClinic, date, time, firstName, lastName, email, phone,
-    whatsappReminderConsent: whatsappReminderConsent === true,
+    whatsappReminderConsent: true,
     addressLine1: addressLine1 || null, addressLine2: addressLine2 || null, city: city || null, postcode: postcode || null,
     council: council || null,
     paymentChoice,
@@ -2324,7 +2324,7 @@ app.post("/api/book-appointment", async (req, res) => {
       lastName,
       email,
       phone,
-      whatsappReminderConsent: whatsappReminderConsent === true,
+      whatsappReminderConsent: true,
       addressLine1: addressLine1 || null,
       addressLine2: addressLine2 || null,
       city: city || null,

@@ -1077,7 +1077,6 @@ form.onsubmit = async (event) => {
     lastName: formData.get('lastName'),
     email: formData.get('email'),
     phone: formData.get('phone'),
-    whatsappReminderConsent: formData.get('whatsappReminderConsent') === 'on',
     council: formData.get('council'),
     paymentChoice: BOOKING_PREPAYMENT_REQUIRED ? formData.get('paymentChoice') : 'pay_later'
   };
