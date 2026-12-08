@@ -70,6 +70,21 @@ test('new Leicester starts respect existing twenty-minute bookings', () => {
   assert.equal(context.slotOverlapsAppointment('7:10pm', newBooking, 'leicester'), false);
 });
 
+test('full legacy Leicester hours upgrade without opening custom closures', () => {
+  const slotCode = source.slice(source.indexOf('function leicesterAppointmentTimeSlots('), source.indexOf('const CLINIC_AVAILABILITY_CONFIG'));
+  const availabilityCode = source.slice(source.indexOf('function slotsForDate('), source.indexOf('function requireClinicAvailabilityAdmin('));
+  const context = vm.createContext({
+    normaliseSingleAvailability: () => ({ closedDates: [], overrides: {} }),
+    defaultSlotsForClinic: (_date, clinic) => clinic === 'leicester' ? context.leicesterAppointmentTimeSlots() : []
+  });
+  vm.runInContext(slotCode + availabilityCode, context);
+  const legacy = context.leicesterAppointmentTimeSlots().filter((_, index) => index <= 60 && index % 2 === 0);
+  const full = { clinics: { leicester: { closedDates: [], overrides: { '2026-12-14': { slots: legacy } } } } };
+  assert.equal(context.slotsForDate('2026-12-14', full, 'leicester').length, 71);
+  const custom = { clinics: { leicester: { closedDates: [], overrides: { '2026-12-14': { slots: legacy.slice(0, -1) } } } } };
+  assert.equal(context.slotsForDate('2026-12-14', custom, 'leicester').length, 60);
+});
+
 test('calendar backfill includes every upcoming confirmed booking without an event', async () => {
   const code = source.slice(source.indexOf('async function backfillUpcomingCalendarEvents('), source.indexOf('const whatsappConfig'));
   const synced = [];

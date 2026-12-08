@@ -1426,6 +1426,13 @@ function slotsForDate(date, availability, selectedClinic = "greenwich") {
   if (clinicAvailability.closedDates.includes(date)) return [];
   const override = clinicAvailability.overrides[date];
   if (override?.closed) return [];
+  if (selectedClinic === "leicester" && override?.slots?.length) {
+    const legacySlots = leicesterAppointmentTimeSlots().filter((_, index) => index <= 60 && index % 2 === 0);
+    if (override.slots.every(slot => legacySlots.includes(slot))) {
+      if (legacySlots.every(slot => override.slots.includes(slot))) return defaultSlotsForClinic(date, selectedClinic);
+      return leicesterAppointmentTimeSlots().filter((_, index) => index <= 61 && override.slots.includes(legacySlots[Math.floor(index / 2)]));
+    }
+  }
   return override?.slots?.length ? override.slots : defaultSlotsForClinic(date, selectedClinic);
 }
 
