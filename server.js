@@ -1345,7 +1345,7 @@ function appointmentTimeSlots() {
 
 function leicesterAppointmentTimeSlots() {
   const slots = [];
-  for (let minute = 540; minute <= 1140; minute += 20) {
+  for (let minute = 540; minute <= 1240; minute += 10) {
     const hour = Math.floor(minute / 60);
     const minutes = minute % 60;
     const suffix = hour >= 12 ? "pm" : "am";
@@ -1414,7 +1414,7 @@ async function getClinicAvailabilityConfig() {
 
 function defaultSlotsForClinic(date, selectedClinic) {
   if (selectedClinic === "leicester") {
-    // Monday, 9:00am–7:00pm inclusive, in 20-minute appointment starts.
+    // Monday, 9:00am–8:40pm inclusive, in 10-minute appointment starts.
     if (dateFromKey(date).getUTCDay() !== 1) return [];
     return leicesterAppointmentTimeSlots();
   }
@@ -1490,6 +1490,16 @@ function timeSlotMinutes(time) {
   return hour * 60 + Number(match[2]);
 }
 
+function slotOverlapsAppointment(time, appointment, selectedClinic) {
+  const requestedStart = timeSlotMinutes(time);
+  const existingStart = timeSlotMinutes(appointment.time);
+  if (!Number.isFinite(requestedStart) || !Number.isFinite(existingStart)) return false;
+  const requestedDuration = selectedClinic === "leicester" ? 10 : 30;
+  // Leicester appointments made before the change occupied 20 minutes.
+  const existingDuration = Number(appointment.durationMinutes) || (selectedClinic === "leicester" ? 20 : 30);
+  return requestedStart < existingStart + existingDuration && existingStart < requestedStart + requestedDuration;
+}
+
 function isFutureSlot(date, time, now = londonNow()) {
   if (date > now.date) return true;
   // Same-day bookings close at 2pm London time and only evening slots qualify.
@@ -1547,9 +1557,9 @@ app.get("/api/available-dates", async (req, res) => {
       const data = doc.data();
       if (!appointmentBlocksSlot(data)) return;
       if (clinicId(data.clinic) !== selectedClinic) return;
-      const bookedSlots = bookedSlotsByDate.get(data.date) || new Set();
-      bookedSlots.add(data.time);
-      bookedSlotsByDate.set(data.date, bookedSlots);
+      const bookedAppointments = bookedSlotsByDate.get(data.date) || [];
+      bookedAppointments.push(data);
+      bookedSlotsByDate.set(data.date, bookedAppointments);
     });
     
     // Generate daily availability for the next 8 weeks.
@@ -1564,11 +1574,11 @@ app.get("/api/available-dates", async (req, res) => {
       day.setUTCDate(day.getUTCDate() + i);
       const dateStr = dateKey(day);
       const futureSlots = slotsForDate(dateStr, availability, selectedClinic).filter(time => isFutureSlot(dateStr, time, now));
-      const bookedSlots = bookedSlotsByDate.get(dateStr) || new Set();
+      const bookedAppointments = bookedSlotsByDate.get(dateStr) || [];
       dates.push({
         date: dateStr,
         label: calendarDateLabel(dateStr),
-        available: futureSlots.some(time => !bookedSlots.has(time))
+        available: futureSlots.some(time => !bookedAppointments.some(appointment => slotOverlapsAppointment(time, appointment, selectedClinic)))
       });
     }
     
@@ -1589,18 +1599,18 @@ app.get("/api/available-slots/:date", async (req, res) => {
     const selectedClinic = clinicId(req.query.clinic);
     const snapshot = await appointmentsRef.where("date", "==", date).get();
     
-    const bookedSlots = new Set();
+    const bookedAppointments = [];
     const heldSlots = new Map();
     snapshot.forEach(doc => {
       const data = doc.data();
       if (!appointmentBlocksSlot(data) || clinicId(data.clinic) !== selectedClinic) return;
-      bookedSlots.add(data.time);
+      bookedAppointments.push(data);
       if (data.status === "payment_pending") heldSlots.set(data.time, data.expiresAt.toMillis());
     });
     
     const slots = defaultSlotsForClinic(date, selectedClinic).map(time => ({
       time,
-      available: isBookableAppointment(date, time, availability, selectedClinic) && !bookedSlots.has(time),
+      available: isBookableAppointment(date, time, availability, selectedClinic) && !bookedAppointments.some(appointment => slotOverlapsAppointment(time, appointment, selectedClinic)),
       heldUntil: heldSlots.get(time) || null
     }));
     
@@ -1734,7 +1744,7 @@ async function syncAppointmentCalendarEvent(appointment, appointmentRef) {
 
   try {
     const clinic = clinicDetails(appointment.clinic);
-    const durationMinutes = clinic.id === "leicester" ? 20 : 30;
+    const durationMinutes = Number(appointment.durationMinutes) || (clinic.id === "leicester" ? 20 : 30);
     const eventId = calendarEventId(appointmentRef);
     const description = [
       clinic.id === "leicester" ? "Leicester clinic appointment" : null,
@@ -2147,7 +2157,7 @@ app.post("/api/create-booking-checkout", async (req, res) => {
   const appointmentRef = admin.firestore().collection("appointments").doc(appointmentId);
   const expiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + 31 * 60 * 1000);
   const appointmentData = {
-    medicalType, clinic: clinicDetails(clinic).name, clinicId: selectedClinic, date, time, firstName, lastName, email, phone,
+    medicalType, clinic: clinicDetails(clinic).name, clinicId: selectedClinic, date, time, durationMinutes: selectedClinic === "leicester" ? 10 : 30, firstName, lastName, email, phone,
     whatsappReminderConsent: true,
     addressLine1: addressLine1 || null, addressLine2: addressLine2 || null, city: city || null, postcode: postcode || null,
     council: council || null,
@@ -2162,7 +2172,11 @@ app.post("/api/create-booking-checkout", async (req, res) => {
   try {
     await admin.firestore().runTransaction(async transaction => {
       const existing = await transaction.get(appointmentRef);
-      if (existing.exists && appointmentBlocksSlot(existing.data())) {
+      const sameDay = await transaction.get(admin.firestore().collection("appointments").where("date", "==", date));
+      if ((existing.exists && appointmentBlocksSlot(existing.data())) || sameDay.docs.some(doc => {
+        const appointment = doc.data();
+        return clinicId(appointment.clinic) === selectedClinic && appointmentBlocksSlot(appointment) && slotOverlapsAppointment(time, appointment, selectedClinic);
+      })) {
         const error = new Error("This appointment slot is already reserved or booked");
         error.code = "SLOT_TAKEN";
         throw error;
@@ -2346,6 +2360,7 @@ app.post("/api/book-appointment", async (req, res) => {
       clinicId: selectedClinic,
       date,
       time,
+      durationMinutes: selectedClinic === "leicester" ? 10 : 30,
       firstName,
       lastName,
       email,
@@ -2370,7 +2385,11 @@ app.post("/api/book-appointment", async (req, res) => {
     try {
       await db.runTransaction(async transaction => {
         const existingBooking = await transaction.get(appointmentRef);
-        if (existingBooking.exists) {
+        const sameDay = await transaction.get(db.collection("appointments").where("date", "==", date));
+        if (existingBooking.exists || sameDay.docs.some(doc => {
+          const appointment = doc.data();
+          return clinicId(appointment.clinic) === selectedClinic && appointmentBlocksSlot(appointment) && slotOverlapsAppointment(time, appointment, selectedClinic);
+        })) {
           const slotError = new Error("This time slot is already booked");
           slotError.code = "SLOT_TAKEN";
           throw slotError;

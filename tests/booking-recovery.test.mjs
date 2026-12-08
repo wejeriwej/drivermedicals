@@ -49,6 +49,27 @@ test('unpaid holds expire without releasing confirmed bookings', () => {
   assert.equal(context.appointmentBlocksSlot({ status: 'confirmed' }), true);
 });
 
+test('Leicester has ten-minute Monday starts through 8:40pm', () => {
+  const code = source.slice(source.indexOf('function leicesterAppointmentTimeSlots('), source.indexOf('const CLINIC_AVAILABILITY_CONFIG'));
+  const context = vm.createContext({});
+  vm.runInContext(code, context);
+  const slots = context.leicesterAppointmentTimeSlots();
+  assert.equal(slots.length, 71);
+  assert.deepEqual(Array.from(slots.slice(0, 3)), ['9:00am', '9:10am', '9:20am']);
+  assert.deepEqual(Array.from(slots.slice(-3)), ['8:20pm', '8:30pm', '8:40pm']);
+});
+
+test('new Leicester starts respect existing twenty-minute bookings', () => {
+  const code = source.slice(source.indexOf('function timeSlotMinutes('), source.indexOf('function isFutureSlot('));
+  const context = vm.createContext({ Number });
+  vm.runInContext(code, context);
+  const oldBooking = { time: '7:00pm' };
+  assert.equal(context.slotOverlapsAppointment('7:10pm', oldBooking, 'leicester'), true);
+  assert.equal(context.slotOverlapsAppointment('7:20pm', oldBooking, 'leicester'), false);
+  const newBooking = { time: '7:00pm', durationMinutes: 10 };
+  assert.equal(context.slotOverlapsAppointment('7:10pm', newBooking, 'leicester'), false);
+});
+
 test('calendar backfill includes every upcoming confirmed booking without an event', async () => {
   const code = source.slice(source.indexOf('async function backfillUpcomingCalendarEvents('), source.indexOf('const whatsappConfig'));
   const synced = [];
