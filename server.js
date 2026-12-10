@@ -21,11 +21,18 @@ const bookingEmailTransport = process.env.GMAIL_USER && process.env.GMAIL_APP_PA
       }
     })
   : null;
-const bookingAdminEmails = [...new Set([
-  "Abka-1@hotmail.com",
+const configuredBookingAdminEmails = [...new Set([
   "admin.prodrivermedicals@gmail.com",
   ...(process.env.BOOKING_ADMIN_EMAIL || "").split(",").map(email => email.trim()).filter(Boolean)
-])].filter(email => email.toLowerCase() !== "zak.francillon@gmail.com");
+])].filter(email => {
+  const normalized = email.toLowerCase();
+  return normalized !== "zak.francillon@gmail.com" && !normalized.startsWith("abka-1@");
+});
+function bookingAdminEmailsForClinic(clinicId) {
+  return clinicId === "leicester"
+    ? ["Abka-1@hotmail.com", ...configuredBookingAdminEmails]
+    : configuredBookingAdminEmails;
+}
 const bookingSenderEmail = process.env.BREVO_SENDER_EMAIL || process.env.GMAIL_USER;
 
 async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Medicals" }) {
@@ -2041,10 +2048,11 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
   try {
     if (!adminSent) {
       const sentRecipients = new Set(appointment.adminConfirmationEmailRecipientsSent || []);
+      const adminRecipients = bookingAdminEmailsForClinic(clinic.id);
       const genericSubject = Number(appointment.paidAmount || 0) > 0
         ? "New paid appointment booking"
         : "New appointment booking – pay at clinic";
-      for (const recipient of bookingAdminEmails) {
+      for (const recipient of adminRecipients) {
         if (sentRecipients.has(recipient.toLowerCase())) continue;
         const isLeicesterAdmin = clinic.id === "leicester"
           && recipient.toLowerCase() === "admin.prodrivermedicals@gmail.com";
@@ -2065,7 +2073,7 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
           adminConfirmationEmailRecipientsSent: admin.firestore.FieldValue.arrayUnion(recipient.toLowerCase())
         });
       }
-      adminSent = bookingAdminEmails.every(recipient => sentRecipients.has(recipient.toLowerCase()));
+      adminSent = adminRecipients.every(recipient => sentRecipients.has(recipient.toLowerCase()));
       if (adminSent) await appointmentRef.update({ adminConfirmationEmailSent: true });
     }
   } catch (adminEmailError) {
