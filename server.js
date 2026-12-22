@@ -1862,7 +1862,6 @@ async function backfillUpcomingCalendarEvents() {
 const whatsappConfig = {
   accessToken: process.env.WHATSAPP_ACCESS_TOKEN?.trim(),
   phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
-  templateName: process.env.WHATSAPP_TEMPLATE_NAME?.trim() || "appointment_reminder",
   language: process.env.WHATSAPP_TEMPLATE_LANGUAGE?.trim() || "en_GB"
 };
 
@@ -1903,20 +1902,70 @@ function londonLocalInstant(date, time) {
   return candidate;
 }
 
+function appointmentCreatedAt(appointment) {
+  if (appointment.createdAt?.toDate) return appointment.createdAt.toDate();
+  if (typeof appointment.createdAt?.getTime === "function" && !Number.isNaN(appointment.createdAt.getTime())) {
+    return new Date(appointment.createdAt.getTime());
+  }
+  if (typeof appointment.createdAt === "string" || typeof appointment.createdAt === "number") {
+    const parsed = new Date(appointment.createdAt);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return null;
+}
+
+function quietHoursAdjusted(instant) {
+  const local = londonParts(instant);
+  const minutes = Number(local.hour) * 60 + Number(local.minute);
+  if (minutes >= 21 * 60 + 30) {
+    const nextDate = dateFromKey(`${local.year}-${local.month}-${local.day}`);
+    nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+    return londonLocalInstant(dateKey(nextDate), "7:00am");
+  }
+  if (minutes < 7 * 60) return londonLocalInstant(`${local.year}-${local.month}-${local.day}`, "7:00am");
+  return instant;
+}
+
 function appointmentReminderSchedule(appointment) {
   const appointmentAt = londonLocalInstant(appointment.date, appointment.time);
-  const previousDate = dateFromKey(appointment.date);
-  previousDate.setUTCDate(previousDate.getUTCDate() - 1);
-  const eveningAt = londonLocalInstant(dateKey(previousDate), "9:00pm");
+  const createdAt = appointmentCreatedAt(appointment);
+  const bookedWithin36Hours = createdAt
+    ? appointmentAt.getTime() - createdAt.getTime() < 36 * 60 * 60 * 1000
+    : false;
+  const leadTime = bookedWithin36Hours ? 3.5 : 24;
+  const unadjustedAt = new Date(appointmentAt.getTime() - leadTime * 60 * 60 * 1000);
+  const at = quietHoursAdjusted(unadjustedAt);
   return {
     appointmentAt,
-    evening: { at: eveningAt, expiresAt: new Date(appointmentAt.getTime() - 3 * 60 * 60 * 1000), timing: "tomorrow" },
-    threeHour: { at: new Date(appointmentAt.getTime() - 3 * 60 * 60 * 1000), expiresAt: appointmentAt, timing: "in 3 hours" }
+    reminder: {
+      at,
+      expiresAt: appointmentAt,
+      timing: bookedWithin36Hours ? "today" : "tomorrow",
+      leadTimeHours: leadTime
+    }
   };
 }
 
-async function sendWhatsappAppointmentReminder(appointment, timing) {
+function isTaxiMedical(appointment) {
+  const medicalType = String(appointment.medicalType || "").toLowerCase();
+  return medicalType.includes("taxi") || medicalType.includes("private-hire") || medicalType.includes("pco");
+}
+
+function whatsappTemplateName(appointment) {
+  const location = clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "leicester" : "london";
+  const medical = isTaxiMedical(appointment) ? "taxi" : "other";
+  return `appointment_notice_${location}_${medical}`;
+}
+
+function whatsappMedicalLabel(appointment) {
+  if (isTaxiMedical(appointment)) return "Taxi and HGV medical";
+  const value = String(appointment.medicalType || "Driver medical").replace(/\s*\/\s*/g, "/").trim();
+  return value || "Driver medical";
+}
+
+async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
   const recipient = normaliseWhatsappNumber(appointment.phone);
+  const customerName = [appointment.firstName, appointment.lastName].filter(Boolean).join(" ") || "there";
   if (recipient.length < 10 || recipient.length > 15) throw new Error("Customer phone number is invalid for WhatsApp");
   const response = await fetch(`https://graph.facebook.com/v27.0/${encodeURIComponent(whatsappConfig.phoneNumberId)}/messages`, {
     method: "POST",
@@ -1930,16 +1979,15 @@ async function sendWhatsappAppointmentReminder(appointment, timing) {
       to: recipient,
       type: "template",
       template: {
-        name: whatsappConfig.templateName,
+        name: whatsappTemplateName(appointment),
         language: { code: whatsappConfig.language },
         components: [{
           type: "body",
           parameters: [
-            { type: "text", text: String(appointment.firstName || "there") },
-            { type: "text", text: displayAppointmentDate(appointment.date) },
-            { type: "text", text: String(appointment.time) },
-            { type: "text", text: clinicDetails(appointment.clinic).address },
-            { type: "text", text: timing }
+            { type: "text", text: customerName },
+            { type: "text", text: whatsappMedicalLabel(appointment) },
+            { type: "text", text: noticeType === "confirmation" ? `confirmed for ${displayAppointmentDate(appointment.date)}` : `scheduled for ${timing}` },
+            { type: "text", text: String(appointment.time) }
           ]
         }]
       }
@@ -1948,6 +1996,26 @@ async function sendWhatsappAppointmentReminder(appointment, timing) {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`WhatsApp API returned ${response.status}: ${JSON.stringify(result).slice(0, 500)}`);
   return result.messages?.[0]?.id || null;
+}
+
+async function sendWhatsappBookingConfirmation(appointment, appointmentRef) {
+  if (!whatsappConfigured() || appointment.whatsappReminderConsent !== true) return false;
+  const claimed = await claimWhatsappReminder(appointmentRef, "confirmation", new Date());
+  if (!claimed) return false;
+  try {
+    const messageId = await sendWhatsappAppointmentMessage(claimed, "confirmation", null);
+    await appointmentRef.set({ whatsappReminders: { confirmation: {
+      status: "sent", messageId, sentAt: admin.firestore.FieldValue.serverTimestamp()
+    } } }, { merge: true });
+    return true;
+  } catch (error) {
+    await appointmentRef.set({ whatsappReminders: { confirmation: {
+      status: "failed", error: String(error.message || error).slice(0, 500),
+      lastAttemptAt: admin.firestore.FieldValue.serverTimestamp()
+    } } }, { merge: true }).catch(() => {});
+    console.error(`WhatsApp confirmation failed for ${appointmentRef.id}:`, error.message);
+    return false;
+  }
 }
 
 async function claimWhatsappReminder(appointmentRef, reminderKey, now) {
@@ -1979,12 +2047,12 @@ async function processAppointmentReminders(now = new Date()) {
     if (appointment.status !== "confirmed" || appointment.whatsappReminderConsent !== true) continue;
     let schedule;
     try { schedule = appointmentReminderSchedule(appointment); } catch (_) { continue; }
-    for (const [reminderKey, reminder] of Object.entries({ evening: schedule.evening, threeHour: schedule.threeHour })) {
+    for (const [reminderKey, reminder] of Object.entries({ reminder: schedule.reminder })) {
       if (now < reminder.at || now >= reminder.expiresAt) continue;
       const claimed = await claimWhatsappReminder(document.ref, reminderKey, now);
       if (!claimed) continue;
       try {
-        const messageId = await sendWhatsappAppointmentReminder(claimed, reminder.timing);
+        const messageId = await sendWhatsappAppointmentMessage(claimed, "reminder", reminder.timing);
         await document.ref.set({ whatsappReminders: { [reminderKey]: {
           status: "sent", messageId, sentAt: admin.firestore.FieldValue.serverTimestamp()
         } } }, { merge: true });
@@ -2135,8 +2203,8 @@ async function completePaidAppointment(session) {
     if (!confirmedAppointment.customerConfirmationEmailSent || !confirmedAppointment.adminConfirmationEmailSent) {
       const sent = await sendAppointmentEmails(confirmedAppointment, appointmentRef);
       if (sent) await appointmentRef.update({ confirmationEmailSent: true });
-      return sent;
     }
+    await sendWhatsappBookingConfirmation(confirmedAppointment, appointmentRef);
   }
   return true;
 }
@@ -2421,6 +2489,7 @@ app.post("/api/book-appointment", async (req, res) => {
     await syncAppointmentCalendarEvent(appointmentData, appointmentRef);
     const confirmationEmailSent = await sendAppointmentEmails(appointmentData, appointmentRef);
     if (confirmationEmailSent) await appointmentRef.update({ confirmationEmailSent: true });
+    await sendWhatsappBookingConfirmation(appointmentData, appointmentRef);
     
     res.json({
       success: true,

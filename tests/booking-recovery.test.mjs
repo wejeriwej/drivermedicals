@@ -108,7 +108,7 @@ test('calendar backfill includes every upcoming confirmed booking without an eve
   assert.deepEqual(synced, ['today', 'future']);
 });
 
-test('WhatsApp reminders use London time in winter and summer', () => {
+test('WhatsApp reminders use London time, the 36-hour rule and quiet hours', () => {
   const code = source.slice(source.indexOf('const whatsappConfig'), source.indexOf('async function sendAppointmentEmails('));
   const context = {
     process: { env: {} }, fetch() {}, console,
@@ -118,19 +118,32 @@ test('WhatsApp reminders use London time in winter and summer', () => {
     dateFromKey: value => { const [y, m, d] = value.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); },
     dateKey: date => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`,
     displayAppointmentDate: value => value,
-    clinicDetails: () => ({ address: 'Clinic' })
+    clinicDetails: () => ({ address: 'Clinic' }),
+    clinicId: value => String(value || '').toLowerCase().includes('leicester') ? 'leicester' : 'greenwich'
   };
   vm.createContext(context);
   vm.runInContext(code, context);
 
-  const winter = context.appointmentReminderSchedule({ date: '2026-12-10', time: '9:00am' });
-  assert.equal(winter.evening.at.toISOString(), '2026-12-09T21:00:00.000Z');
-  assert.equal(winter.threeHour.at.toISOString(), '2026-12-10T06:00:00.000Z');
+  const winter = context.appointmentReminderSchedule({
+    date: '2026-12-10', time: '9:00am', createdAt: new Date('2026-12-01T10:00:00Z')
+  });
+  assert.equal(winter.reminder.at.toISOString(), '2026-12-09T09:00:00.000Z');
+  assert.equal(winter.reminder.timing, 'tomorrow');
 
-  const summer = context.appointmentReminderSchedule({ date: '2027-07-01', time: '5:30pm' });
-  assert.equal(summer.evening.at.toISOString(), '2027-06-30T20:00:00.000Z');
-  assert.equal(summer.threeHour.at.toISOString(), '2027-07-01T13:30:00.000Z');
+  const shortNotice = context.appointmentReminderSchedule({
+    date: '2026-12-10', time: '9:00am', createdAt: new Date('2026-12-09T10:00:00Z')
+  });
+  assert.equal(shortNotice.reminder.at.toISOString(), '2026-12-10T07:00:00.000Z');
+  assert.equal(shortNotice.reminder.leadTimeHours, 3.5);
+  assert.equal(shortNotice.reminder.timing, 'today');
+
+  const lateEvening = context.appointmentReminderSchedule({
+    date: '2026-12-10', time: '1:00am', createdAt: new Date('2026-12-08T10:00:00Z')
+  });
+  assert.equal(lateEvening.reminder.at.toISOString(), '2026-12-09T07:00:00.000Z');
   assert.equal(context.normaliseWhatsappNumber('07501 762 582'), '447501762582');
+  assert.equal(context.whatsappTemplateName({ clinic: 'Leicester Clinic', medicalType: 'Taxi / private-hire medical' }), 'appointment_notice_leicester_taxi');
+  assert.equal(context.whatsappTemplateName({ clinic: 'London Clinic', medicalType: 'Bus / coach medical' }), 'appointment_notice_london_other');
 });
 
 test('appointment slots run every 30 minutes from 9am through 10pm', () => {
