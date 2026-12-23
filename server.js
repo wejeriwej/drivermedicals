@@ -1998,9 +1998,9 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
   return result.messages?.[0]?.id || null;
 }
 
-async function sendWhatsappBookingConfirmation(appointment, appointmentRef) {
+async function sendWhatsappBookingConfirmation(appointment, appointmentRef, retryFailedOnce = false) {
   if (!whatsappConfigured() || appointment.whatsappReminderConsent !== true) return false;
-  const claimed = await claimWhatsappReminder(appointmentRef, "confirmation", new Date());
+  const claimed = await claimWhatsappReminder(appointmentRef, "confirmation", new Date(), retryFailedOnce);
   if (!claimed) return false;
   try {
     const messageId = await sendWhatsappAppointmentMessage(claimed, "confirmation", null);
@@ -2018,19 +2018,28 @@ async function sendWhatsappBookingConfirmation(appointment, appointmentRef) {
   }
 }
 
-async function claimWhatsappReminder(appointmentRef, reminderKey, now) {
+async function claimWhatsappReminder(appointmentRef, reminderKey, now, retryFailedOnce = false) {
   return admin.firestore().runTransaction(async transaction => {
     const snapshot = await transaction.get(appointmentRef);
     if (!snapshot.exists) return null;
     const current = snapshot.data();
     if (current.status !== "confirmed" || current.whatsappReminderConsent !== true) return null;
     const state = current.whatsappReminders?.[reminderKey];
+    if (retryFailedOnce) {
+      if (state?.status !== "failed" || state.manualRetryAt) return null;
+      if (!String(state.error || "").includes("Viewer cannot access the provided Paid Message Account")) return null;
+      if (londonLocalInstant(current.date, current.time) <= now) return null;
+    }
     if (state?.status === "sent") return null;
     const claimedAt = state?.claimedAt?.toMillis?.() || 0;
     if (state?.status === "sending" && claimedAt > now.getTime() - 10 * 60 * 1000) return null;
     transaction.set(appointmentRef, {
       whatsappReminders: {
-        [reminderKey]: { status: "sending", claimedAt: admin.firestore.Timestamp.fromDate(now) }
+        [reminderKey]: {
+          status: "sending",
+          claimedAt: admin.firestore.Timestamp.fromDate(now),
+          ...(retryFailedOnce ? { manualRetryAt: admin.firestore.Timestamp.fromDate(now) } : {})
+        }
       }
     }, { merge: true });
     return current;
@@ -2527,6 +2536,15 @@ app.listen(port, () => {
   console.log(`✅ Server running on http://localhost:${port}`);
   setTimeout(() => backfillUpcomingCalendarEvents(), 5000);
   if (whatsappConfigured()) {
+    const retryId = process.env.WHATSAPP_CONFIRMATION_RETRY_ID?.trim();
+    if (retryId && /^[a-z0-9_-]{1,120}$/i.test(retryId)) {
+      const ref = admin.firestore().collection("appointments").doc(retryId);
+      ref.get().then(async snapshot => {
+        const accepted = snapshot.exists &&
+          await sendWhatsappBookingConfirmation(snapshot.data(), ref, true);
+        console.log(accepted ? "One-time WhatsApp confirmation accepted by Meta" : "One-time WhatsApp confirmation not sent");
+      }).catch(() => console.error("One-time WhatsApp confirmation could not run"));
+    }
     setTimeout(() => processAppointmentReminders().catch(error => console.error("Initial appointment reminder task failed:", error)), 10000);
     setInterval(() => processAppointmentReminders().catch(error => console.error("Appointment reminder task failed:", error)), 60000).unref();
   } else {
