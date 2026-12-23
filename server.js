@@ -1710,13 +1710,13 @@ function appointmentChecklistHtml(appointment, records) {
   const medicalForm = getMedicalFormGuidance(appointment);
   const item = (number, title, detail) => `<tr><td width="38" valign="top" style="padding:0 12px 0 0;"><span style="display:inline-block;width:26px;height:26px;border-radius:50%;background:#0d5d48;color:#ffffff;font:700 13px/26px Arial,Helvetica,sans-serif;text-align:center;">${number}</span></td><td valign="top" style="color:#4d5e56;font:14px/1.5 Arial,Helvetica,sans-serif;"><strong style="color:#17382c;">${title}</strong><br>${detail}</td></tr>`;
   const rows = [
-    item(1, "Medical records", escapeHtml(records.level)),
-    item(2, "Form of ID", "Bring a passport or driving licence."),
-    item(3, "Glasses or contact lenses", "Bring those you use for driving."),
-    item(4, "Medication list", "An up-to-date prescription printout or a list of all medicines and doses."),
-    item(5, "Relevant medical evidence", "Bring any relevant clinic letters. If you use insulin or medicines that can cause low blood glucose (hypos), bring your blood glucose meter or continuous glucose monitor and at least six weeks of readings."),
-    item(6, escapeHtml(medicalForm.label), escapeHtml(medicalForm.detail)),
-  ];
+    ...(records ? [["Medical records", escapeHtml(records.level)]] : []),
+    ["Form of ID", "Bring a passport or driving licence."],
+    ["Glasses or contact lenses", "Bring those you use for driving."],
+    ["Medication list", "An up-to-date prescription printout or a list of all medicines and doses."],
+    ["Relevant medical evidence", "Bring any relevant clinic letters. If you use insulin or medicines that can cause low blood glucose (hypos), bring your blood glucose meter or continuous glucose monitor and at least six weeks of readings."],
+    [escapeHtml(medicalForm.label), escapeHtml(medicalForm.detail)],
+  ].map(([title, detail], index) => item(index + 1, title, detail));
 
   return `<div class="email-checklist"><h3>What to bring to your appointment</h3><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:separate;border-spacing:0 12px;">${rows.join("")}</table></div>`;
 }
@@ -2089,6 +2089,9 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
     ? `<tr><td>Promotion discount</td><td>−£${(discount / 100).toFixed(2)}</td></tr>`
     : "";
   const records = getRecordsGuidance(appointment);
+  const medicalType = String(appointment.medicalType || "");
+  const isTaxi = /\b(?:taxi|pco|private[ -]hire)\b/i.test(medicalType);
+  const customerRecords = !isTaxi && /\b(?:hgv|lgv|bus|coach|pcv)\b/i.test(medicalType) ? null : records;
   const customerName = `${escapeHtml(appointment.firstName)} ${escapeHtml(appointment.lastName)}`;
   const clinic = clinicDetails(appointment.clinic);
   const appointmentDetails = `<table class="email-details" role="presentation"><tr><td>Date</td><td>${escapeHtml(displayAppointmentDate(appointment.date))}</td></tr><tr><td>Time</td><td>${escapeHtml(appointment.time)}</td></tr><tr><td>Clinic location</td><td>${escapeHtml(clinic.address)}</td></tr><tr><td>Medical type</td><td>${escapeHtml(appointment.medicalType)}</td></tr>${appointment.council ? `<tr><td>Licensing authority</td><td>${escapeHtml(appointment.council)}</td></tr>` : ""}<tr><td>Appointment price</td><td>£49.00</td></tr>${discountRow}</table>`;
@@ -2104,7 +2107,7 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
       html: bookingEmailHtml({
         title: "Your appointment is confirmed",
         preview: `Dear ${customerName}, your driver medical appointment is confirmed.`,
-        content: `${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${recordsRequestHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
+        content: `${appointmentDetails}${customerRecords ? recordsRequirementHtml(appointment, customerRecords) : ""}${appointmentChecklistHtml(appointment, customerRecords)}${customerRecords ? recordsRequestHtml(appointment, customerRecords) : ""}${parkingNoticeHtml(appointment)}`
       })
     });
       customerSent = true;
