@@ -1350,9 +1350,9 @@ function appointmentTimeSlots() {
   return slots;
 }
 
-function leicesterAppointmentTimeSlots() {
+function leicesterAppointmentTimeSlots(endExclusive = 12 * 60) {
   const slots = [];
-  for (let minute = 540; minute <= 1240; minute += 10) {
+  for (let minute = 540; minute < endExclusive; minute += 10) {
     const hour = Math.floor(minute / 60);
     const minutes = minute % 60;
     const suffix = hour >= 12 ? "pm" : "am";
@@ -1409,7 +1409,7 @@ function normaliseAvailabilityConfig(input = {}) {
   return {
     clinics: {
       greenwich: normaliseSingleAvailability(source.greenwich || input),
-      leicester: normaliseSingleAvailability(source.leicester || {}, leicesterAppointmentTimeSlots())
+      leicester: normaliseSingleAvailability(source.leicester || {}, leicesterAppointmentTimeSlots(1250))
     }
   };
 }
@@ -1421,7 +1421,7 @@ async function getClinicAvailabilityConfig() {
 
 function defaultSlotsForClinic(date, selectedClinic) {
   if (selectedClinic === "leicester") {
-    // Monday, 9:00am–8:40pm inclusive, in 10-minute appointment starts.
+    // Ten-minute appointments finish by noon.
     if (dateFromKey(date).getUTCDay() !== 1) return [];
     return leicesterAppointmentTimeSlots();
   }
@@ -1434,11 +1434,13 @@ function slotsForDate(date, availability, selectedClinic = "greenwich") {
   const override = clinicAvailability.overrides[date];
   if (override?.closed) return [];
   if (selectedClinic === "leicester" && override?.slots?.length) {
-    const legacySlots = leicesterAppointmentTimeSlots().filter((_, index) => index <= 60 && index % 2 === 0);
+    // Interpret older schedules before clipping so afternoon-only overrides stay closed.
+    const allowed = defaultSlotsForClinic(date, selectedClinic);
+    const legacySlots = leicesterAppointmentTimeSlots(1150).filter((_, index) => index % 2 === 0);
     if (override.slots.every(slot => legacySlots.includes(slot))) {
-      if (legacySlots.every(slot => override.slots.includes(slot))) return defaultSlotsForClinic(date, selectedClinic);
-      return leicesterAppointmentTimeSlots().filter((_, index) => index <= 61 && override.slots.includes(legacySlots[Math.floor(index / 2)]));
+      return allowed.filter((_, index) => override.slots.includes(legacySlots[Math.floor(index / 2)]));
     }
+    return allowed.filter(slot => override.slots.includes(slot));
   }
   return override?.slots?.length ? override.slots : defaultSlotsForClinic(date, selectedClinic);
 }
