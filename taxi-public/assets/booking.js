@@ -2,6 +2,7 @@ const apiOrigin = 'https://motor-medicals-api.onrender.com';
 const form = document.querySelector('#booking');
 const { clinic, date, time, authority, otherCouncil, discountCode } = form.elements;
 const otherAuthority = document.querySelector('#other-authority');
+const leicesterCouncilNote = document.querySelector('#leicester-council-note');
 const apply = document.querySelector('#apply');
 const confirm = document.querySelector('#confirm');
 const bookingStatus = document.querySelector('#booking-status');
@@ -40,6 +41,7 @@ function syncConfirm() {
 }
 
 async function loadDates() {
+  leicesterCouncilNote.hidden = clinic.value !== 'leicester';
   datesRequest?.abort();
   timesRequest?.abort();
   placeholder(time, 'Choose a date first');
@@ -113,6 +115,9 @@ async function quoteDiscount() {
 }
 
 clinic.addEventListener('change', loadDates);
+window.addEventListener('pageshow', () => {
+  leicesterCouncilNote.hidden = clinic.value !== 'leicester';
+});
 date.addEventListener('change', loadTimes);
 time.addEventListener('change', () => { showMessage(bookingStatus, ''); syncConfirm(); });
 authority.addEventListener('change', updateAuthority);
@@ -146,7 +151,7 @@ form.addEventListener('submit', async event => {
     if (!result.success || !result.booking) throw new Error('Booking confirmation could not be loaded. Call 07501 762582 to check your appointment.');
     const { date: bookedDate, time: bookedTime, clinic: address, remainingAmount } = result.booking;
     document.querySelector('#appointment-details').textContent =
-      bookedDate + ' at ' + bookedTime + ' · ' + address + ' · Pay ' + pounds.format(remainingAmount / 100) + ' at the clinic.';
+      bookedDate + ' at ' + bookedTime + ' · ' + address.replace(/^5 Peyton Place\b/, 'Peyton Place') + ' · Pay ' + pounds.format(remainingAmount / 100) + ' at the clinic.';
     document.querySelector('#confirmation-email').textContent = result.confirmationEmailSent
       ? 'We sent your booking and preparation details by email.'
       : 'Your slot is confirmed. If your email does not arrive, contact the clinic for your preparation details.';
