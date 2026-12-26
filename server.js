@@ -93,11 +93,24 @@ const allowedOrigins = [
   "https://www.prodrivermedicals.com"
 ];
 
+const taxiSiteOrigins = new Set([
+  "https://taxidrivermedicals.com",
+  "https://www.taxidrivermedicals.com",
+  "https://taxi-driver-medicals-uk.web.app",
+  "https://taxi-driver-medicals-uk.firebaseapp.com"
+]);
+const taxiSitePaths = /^\/api\/(?:available-dates|available-slots\/\d{4}-\d{2}-\d{2}|taxi-booking-quote|taxi-book-appointment)$/;
+
+app.use((req, res, next) => {
+  if (taxiSiteOrigins.has(req.get("Origin")) && !taxiSitePaths.test(req.path)) return res.sendStatus(403);
+  next();
+});
+
 app.use(cors({
   origin: function (origin, callback) {
     if (!origin) return callback(null, true);
 
-    if (allowedOrigins.includes(origin)) {
+    if (allowedOrigins.includes(origin) || taxiSiteOrigins.has(origin)) {
       callback(null, true);
     } else {
       callback(new Error("Not allowed by CORS"));
@@ -2096,7 +2109,11 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
   const customerRecords = !isTaxi && /\b(?:hgv|lgv|bus|coach|pcv)\b/i.test(medicalType) ? null : records;
   const customerName = `${escapeHtml(appointment.firstName)} ${escapeHtml(appointment.lastName)}`;
   const clinic = clinicDetails(appointment.clinic);
-  const appointmentDetails = `<table class="email-details" role="presentation"><tr><td>Date</td><td>${escapeHtml(displayAppointmentDate(appointment.date))}</td></tr><tr><td>Time</td><td>${escapeHtml(appointment.time)}</td></tr><tr><td>Clinic location</td><td>${escapeHtml(clinic.address)}</td></tr><tr><td>Medical type</td><td>${escapeHtml(appointment.medicalType)}</td></tr>${appointment.council ? `<tr><td>Licensing authority</td><td>${escapeHtml(appointment.council)}</td></tr>` : ""}<tr><td>Appointment price</td><td>£49.00</td></tr>${discountRow}</table>`;
+  const appointmentPrice = (Number(appointment.appointmentPrice ?? 4900) / 100).toFixed(2);
+  const balanceRow = appointment.bookingSource === "taxidrivermedicals.com"
+    ? `<tr><td>Pay at the clinic</td><td>\u00a3${(Number(appointment.remainingAmount) / 100).toFixed(2)}</td></tr>`
+    : "";
+  const appointmentDetails = `<table class="email-details" role="presentation"><tr><td>Date</td><td>${escapeHtml(displayAppointmentDate(appointment.date))}</td></tr><tr><td>Time</td><td>${escapeHtml(appointment.time)}</td></tr><tr><td>Clinic location</td><td>${escapeHtml(clinic.address)}</td></tr><tr><td>Medical type</td><td>${escapeHtml(appointment.medicalType)}</td></tr>${appointment.council ? `<tr><td>Licensing authority</td><td>${escapeHtml(appointment.council)}</td></tr>` : ""}<tr><td>Appointment price</td><td>£${appointmentPrice}</td></tr>${discountRow}${balanceRow}</table>`;
   const address = [appointment.addressLine1, appointment.addressLine2, appointment.city, appointment.postcode].filter(Boolean).map(escapeHtml).join(", ");
   const addressLine = address ? `<br>${address}` : "";
   let customerSent = Boolean(appointment.customerConfirmationEmailSent || appointment.confirmationEmailSent);
@@ -2396,17 +2413,41 @@ app.get("/api/direct-booking-confirmation", async (req, res) => {
   }
 });
 
+const TAXI_APPOINTMENT_PRICE = 9500;
+let taxiDiscounts = new Map();
+try {
+  const discounts = JSON.parse(process.env.TAXI_BOOKING_DISCOUNTS || "{}");
+  taxiDiscounts = new Map(Object.entries(discounts)
+    .filter(([code, amount]) => /^[A-Z0-9_-]{1,32}$/.test(code) && Number.isInteger(amount)
+      && amount > 0 && amount <= TAXI_APPOINTMENT_PRICE));
+} catch {
+  console.error("Invalid TAXI_BOOKING_DISCOUNTS configuration");
+}
+
+function taxiBookingPrice(value) {
+  const code = String(value || "").trim().toUpperCase();
+  const discountAmount = code ? taxiDiscounts.get(code) : 0;
+  if (discountAmount === undefined) return null;
+  return { appointmentPrice: TAXI_APPOINTMENT_PRICE, discountAmount, remainingAmount: TAXI_APPOINTMENT_PRICE - discountAmount };
+}
+
+app.post("/api/taxi-booking-quote", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const price = taxiBookingPrice(req.body?.discountCode);
+  if (!price) return res.status(400).json({ error: "This discount code is not valid." });
+  res.json(price);
+});
+
 // Direct booking is the active flow while pre-payment is disabled. The Stripe
 // route above remains intact so payments can be restored with one setting.
-app.post("/api/book-appointment", async (req, res) => {
-  if (BOOKING_PREPAYMENT_REQUIRED) {
+app.post(["/api/book-appointment", "/api/taxi-book-appointment"], async (req, res) => {
+  const taxiSiteBooking = req.path === "/api/taxi-book-appointment";
+  if (!taxiSiteBooking && BOOKING_PREPAYMENT_REQUIRED) {
     return res.status(409).json({ error: "Online payment is required. Please continue to secure checkout." });
   }
   try {
-    console.log("📥 Booking request received:", req.body);
-    
     const {
-      medicalType,
+      medicalType: requestedMedicalType,
       clinic,
       date,
       time,
@@ -2419,11 +2460,17 @@ app.post("/api/book-appointment", async (req, res) => {
       city,
       postcode,
       council,
-      whatsappReminderConsent
+      discountCode
     } = req.body;
     
+    const medicalType = taxiSiteBooking ? "Taxi / Private-Hire Medical" : requestedMedicalType;
+    const taxiPrice = taxiSiteBooking ? taxiBookingPrice(discountCode) : null;
+    if (taxiSiteBooking && !taxiPrice) return res.status(400).json({ error: "This discount code is not valid." });
+    if (taxiSiteBooking && !Object.hasOwn(CLINICS, clinic)) {
+      return res.status(400).json({ error: "Choose the Greenwich or Leicester clinic." });
+    }
+
     if (!date || !time || !email || !firstName || !lastName || !clinic || !phone) {
-      console.error("❌ Missing required fields:", { date, time, email, firstName, lastName, clinic, phone, postcode });
       return res.status(400).json({ error: "Missing required fields" });
     }
     if (requiresLicensingCouncil(medicalType) && !String(council || "").trim()) {
@@ -2463,6 +2510,7 @@ app.post("/api/book-appointment", async (req, res) => {
       paidAmount: 0,
       remainingAmount: 4900,
       discountAmount: 0,
+      ...(taxiSiteBooking ? { ...taxiPrice, bookingSource: "taxidrivermedicals.com" } : {}),
       confirmationToken,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       status: "confirmed"
@@ -2502,7 +2550,8 @@ app.post("/api/book-appointment", async (req, res) => {
       confirmationToken,
       message: "Appointment booked successfully.",
       booking: {
-        date: displayAppointmentDate(date), time, clinic, medicalType, council: council || null
+        date: displayAppointmentDate(date), time, clinic: taxiSiteBooking ? clinicDetails(clinic).address : clinic, medicalType, council: council || null,
+        ...(taxiSiteBooking ? taxiPrice : {})
       }
     });
   } catch (err) {

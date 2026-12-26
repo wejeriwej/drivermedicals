@@ -10,8 +10,9 @@ function emailHarness(failRecipient) {
   const calls = [];
   const stored = {};
   const context = vm.createContext({
-    console: { error() {} }, bookingAdminEmails: ['admin@example.com'],
-    sendBookingEmail: async ({ to }) => { calls.push(to); if (to === failRecipient || (Array.isArray(to) && failRecipient === 'admin')) throw new Error('Provider unavailable'); },
+    console: { error() {} }, admin: { firestore: { FieldValue: { arrayUnion: value => [value] } } },
+    bookingAdminEmailsForClinic: () => ['admin@example.com'],
+    sendBookingEmail: async ({ to }) => { calls.push(to); if (to === failRecipient || (to === 'admin@example.com' && failRecipient === 'admin')) throw new Error('Provider unavailable'); },
     escapeHtml: value => String(value || ''), displayAppointmentDate: () => '',
     clinicDetails: () => ({ address: 'Test clinic' }),
     getRecordsGuidance: () => ({}), bookingEmailHtml: () => '', parkingNoticeHtml: () => '',
@@ -33,7 +34,7 @@ test('admin failure is retryable without resending customer confirmation', async
   const retry = emailHarness();
   assert.equal(await retry.send({ ...appointment, ...first.stored }), true);
   assert.equal(retry.calls.length, 1);
-  assert.ok(Array.isArray(retry.calls[0]));
+  assert.equal(retry.calls[0], 'admin@example.com');
 });
 test('successful deliveries are not repeated', async () => {
   const h = emailHarness();
