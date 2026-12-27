@@ -189,24 +189,6 @@ input, select { font: inherit; }
 .prose section + section { margin-top: 2rem; }
 .prose h2 { font-size: clamp(1.45rem, 2.7vw, 2rem); }
 .clinic-note { padding: .65rem .8rem; border-left: 3px solid #9064bd; background: #f3edfc; font-size: .88rem; }
-@keyframes arrive {
-  from { transform: translateY(.6rem); opacity: .48; }
-  to { transform: translateY(0); opacity: 1; }
-}
-@keyframes light-drift {
-  from { transform: translateX(-8%); }
-  to { transform: translateX(14%); }
-}
-@supports (animation-timeline: view()) {
-  @keyframes card-arrive { from { translate: 0 .65rem; opacity: .78; } to { translate: 0 0; opacity: 1; } }
-  @media (prefers-reduced-motion: no-preference) {
-    .cards article { animation: card-arrive linear both; animation-timeline: view(); animation-range: entry 0% entry 75%; }
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .hero-grid > :first-child, .subhero > .wrap, .book-summary { animation: arrive 470ms ease-out both; }
-  .hero::before { animation: light-drift 5s ease-in-out alternate 2; }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .button:not(:disabled):hover, .cards article:hover { transform: none; }
@@ -217,4 +199,76 @@ input, select { font: inherit; }
   .hero-image img { aspect-ratio: 1.45; }
   .bar nav { flex-wrap: wrap; }
   .service-band .wrap { column-gap: 1rem; }
+}
+
+/* Clinic headers pair the location and price with a nearby landmark illustration. */
+.clinic-hero {
+  color: #fffaf5;
+  background: radial-gradient(ellipse at 86% 20%, #5b4088, transparent 65%), #231a38;
+  overflow: clip;
+}
+.clinic-hero .eyebrow, .clinic-hero .price strong { color: #ffd894; }
+.clinic-hero .intro { color: #f0e9fa; }
+.clinic-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+}
+.clinic-grid h1 { font-size: clamp(2.55rem, 5.2vw, 4.75rem); }
+.clinic-figure {
+  position: relative;
+  margin: 0;
+  border: 1px solid #e8d9ff55;
+  border-radius: 1.65rem .55rem 1.65rem .55rem;
+  overflow: hidden;
+  box-shadow: .65rem .65rem 0 #ad7bc354;
+  background: #352848;
+}
+.clinic-figure img { aspect-ratio: 1.42; object-fit: cover; }
+.clinic-figure figcaption {
+  position: absolute;
+  bottom: .75rem;
+  left: .75rem;
+  padding: .3rem .6rem;
+  border-radius: .3rem;
+  background: #211839ef;
+  color: #fff;
+  font-size: .79rem;
+  font-weight: 650;
+}
+.clinic-card-photo {
+  display: block;
+  margin-bottom: 1rem;
+  border-radius: .6rem;
+  overflow: hidden;
+  background: var(--lavender);
+}
+.clinic-card-photo img { aspect-ratio: 2.45; object-fit: cover; transition: transform 370ms ease; }
+.clinic-card:hover .clinic-card-photo img, .clinic-card:focus-within .clinic-card-photo img { transform: scale(1.05); }
+@keyframes materialise {
+  from { translate: 0 1.45rem; opacity: .43; }
+  to { translate: 0 0; opacity: 1; }
+}
+@keyframes photo-arrive {
+  from { translate: 1.2rem .55rem; opacity: .45; }
+  to { translate: 0 0; opacity: 1; }
+}
+@keyframes glow-pass {
+  from { transform: translateX(-36%); opacity: .2; }
+  to { transform: translateX(25%); opacity: .72; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion-enter { animation: materialise 620ms cubic-bezier(.19,.71,.3,1) var(--arrival-delay, 0ms) backwards; }
+  .hero-image.motion-enter, .clinic-figure.motion-enter { animation-name: photo-arrive; }
+  .hero::before { animation: glow-pass 2s ease-out alternate 2; }
+  .button span { transition: transform 200ms ease; }
+  .button:hover span, .button:focus-visible span { transform: translate(.17rem,-.17rem); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clinic-card:hover .clinic-card-photo img, .clinic-card:focus-within .clinic-card-photo img { transform: none; }
+}
+@media (max-width: 720px) {
+  .clinic-grid { grid-template-columns: 1fr; }
+  .clinic-figure { max-width: calc(100% - .65rem); }
 }
