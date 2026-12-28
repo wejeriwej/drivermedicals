@@ -70,3 +70,15 @@ h2{font-size:clamp(1.65rem,3vw,2.45rem)}
   .guide-rail article a{text-decoration-thickness:.08em;transition:text-decoration-color .24s;text-decoration-color:#6999a8}
   .guide-rail article:hover a{ text-decoration-color:#093d58 }
 }
+
+/* Give the panoramic lorry photo its full width and preserve its crop. */
+.hero-layout { grid-template-columns:minmax(0,1fr); gap:clamp(1.35rem,3vw,2.25rem); padding-block:clamp(2.4rem,5vw,4.2rem); }
+.hero-copy h1 { max-width:22ch; }
+.hero-visual { min-width:0; padding:0 .45rem .45rem 0; }
+.hero-visual figure { box-shadow:.42rem .42rem 0 #0c202e88; }
+.hero-visual figure img { width:100%; height:auto; aspect-ratio:1536 / 350; object-fit:contain; transform:none; scale:1; }
+.hero-visual figure:hover img { scale:1; }
+@media(prefers-reduced-motion:no-preference){
+  .hero-visual figure { transition:box-shadow .3s ease; }
+  .hero-visual figure:hover { box-shadow:.42rem .42rem 0 #4d7d87; }
+}
