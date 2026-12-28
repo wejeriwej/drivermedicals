@@ -55,3 +55,7 @@ h2{font-size:clamp(1.65rem,3vw,2.45rem)}
  .hero-visual img,.clinic-hero img{aspect-ratio:2.5}
 }
 @media(max-width:430px){.bar nav{order:3;width:100%}.fields{grid-template-columns:1fr}}
+
+.appointment-highlights { display:flex; flex-wrap:wrap; gap:.45rem .6rem; margin:0 0 1.25rem; padding:0; list-style:none; }
+.appointment-highlights li { padding:.24rem .58rem; border:1px solid currentColor; border-radius:.35rem; font-size:.88rem; font-weight:700; }
+.hero .appointment-highlights { color:#e8f6fa; }
