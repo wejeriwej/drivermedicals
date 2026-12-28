@@ -59,3 +59,14 @@ h2{font-size:clamp(1.65rem,3vw,2.45rem)}
 .appointment-highlights { display:flex; flex-wrap:wrap; gap:.45rem .6rem; margin:0 0 1.25rem; padding:0; list-style:none; }
 .appointment-highlights li { padding:.24rem .58rem; border:1px solid currentColor; border-radius:.35rem; font-size:.88rem; font-weight:700; }
 .hero .appointment-highlights { color:#e8f6fa; }
+
+/* Scroll progress and restrained movement for the large photography. */
+@media(prefers-reduced-motion:no-preference){
+  .motion-progress{position:fixed;z-index:5;inset:0 0 auto;height:3px;background:#b1d929;transform:scaleX(var(--progress,0));transform-origin:left;pointer-events:none}
+  .hero-visual figure img,.clinic-hero figure img{transform:scale(1.09) translateY(var(--photo-shift,0px));transition:scale .4s ease}
+  .hero-visual figure:hover img,.clinic-hero figure:hover img{scale:1.035}
+  .motion-enter{animation-duration:.86s}
+  .hero .eyebrow.motion-enter{animation-duration:.68s}
+  .guide-rail article a{text-decoration-thickness:.08em;transition:text-decoration-color .24s;text-decoration-color:#6999a8}
+  .guide-rail article:hover a{ text-decoration-color:#093d58 }
+}
