@@ -2142,7 +2142,10 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
   try {
     if (!adminSent) {
       const sentRecipients = new Set(appointment.adminConfirmationEmailRecipientsSent || []);
-      const adminRecipients = bookingAdminEmailsForClinic(clinic.id);
+      const clinicRecipients = bookingAdminEmailsForClinic(clinic.id);
+      const adminRecipients = appointment.bookingSource
+        ? [...new Set([...clinicRecipients, "admin@prodrivermedicals.com"])]
+        : clinicRecipients;
       const adminSource = appointment.bookingSource
         ? `<p><strong>Booking source:</strong> ${escapeHtml(appointment.bookingSource)}<br><strong>Discount code:</strong> ${escapeHtml(appointment.discountCode || "None")}</p>`
         : "";
