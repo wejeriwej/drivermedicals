@@ -33,7 +33,7 @@ function harness() {
     app: { post: (paths, handler) => [paths].flat().forEach(path => routes.set(path, handler)) },
     admin: { firestore },
     BOOKING_PREPAYMENT_REQUIRED: false,
-    process: { env: { TAXI_BOOKING_DISCOUNTS: '{"TEST_ONLY":1500}' } },
+    process: { env: { TAXI_BOOKING_DISCOUNTS: '{"TEST_ONLY":1500}', HGV_BOOKING_DISCOUNTS: '{"HGV_TEST":500}' } },
     randomBytes,
     console: { log() {}, error() {} },
     getClinicAvailabilityConfig: async () => ({}),
@@ -102,3 +102,16 @@ for (const [first, second] of [[taxiRoute, proRoute], [proRoute, taxiRoute]]) {
   });
 }
 
+
+test('HGV booking prices and conflicts are shared across the three sites', async () => {
+  const { request, appointments } = harness();
+  const route = '/api/hgv-book-appointment';
+  assert.equal((await request(route, appointment)).status, 400);
+  const result = await request(route, { ...appointment, medicalType: 'D4 / Coach Medical', discountCode: 'hgv_test' });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.booking.remainingAmount, 6000);
+  assert.equal([...appointments.values()][0].bookingSource, 'hgvdrivermedicals.com');
+  assert.equal([...appointments.values()][0].discountCode, 'HGV_TEST');
+  assert.equal((await request(taxiRoute, appointment)).status, 409);
+  assert.equal((await request(proRoute, appointment)).status, 409);
+});

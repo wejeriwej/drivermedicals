@@ -99,9 +99,12 @@ const taxiSiteOrigins = new Set([
   "https://taxi-driver-medicals-uk.web.app",
   "https://taxi-driver-medicals-uk.firebaseapp.com"
 ]);
+const hgvSiteOrigins = new Set(["https://hgvdrivermedicals.com", "https://www.hgvdrivermedicals.com", "https://hgv-driver-medicals-uk.web.app", "https://hgv-driver-medicals-uk.firebaseapp.com"]);
+const hgvSitePaths = /^\/api\/(?:available-dates|available-slots\/\d{4}-\d{2}-\d{2}|hgv-booking-quote|hgv-book-appointment)$/;
 const taxiSitePaths = /^\/api\/(?:available-dates|available-slots\/\d{4}-\d{2}-\d{2}|taxi-booking-quote|taxi-book-appointment)$/;
 
 app.use((req, res, next) => {
+  if (hgvSiteOrigins.has(req.get("Origin")) && !hgvSitePaths.test(req.path)) return res.sendStatus(403);
   if (taxiSiteOrigins.has(req.get("Origin")) && !taxiSitePaths.test(req.path)) return res.sendStatus(403);
   next();
 });
@@ -110,7 +113,7 @@ app.use(cors({
   origin: function (origin, callback) {
     if (!origin) return callback(null, true);
 
-    if (allowedOrigins.includes(origin) || taxiSiteOrigins.has(origin)) {
+    if (allowedOrigins.includes(origin) || taxiSiteOrigins.has(origin) || hgvSiteOrigins.has(origin)) {
       callback(null, true);
     } else {
       callback(new Error("Not allowed by CORS"));
@@ -1785,10 +1788,11 @@ async function syncAppointmentCalendarEvent(appointment, appointmentRef) {
       `Payment: ${Number(appointment.paidAmount || 0) > 0 ? `£${(Number(appointment.paidAmount) / 100).toFixed(2)} paid` : "Pay at clinic"}`,
       clinic.id === "leicester" ? "Attendance: ☐ Yes  ☐ No\nResult: ☐ Pass  ☐ Fail\nNotes: ______________________________" : null
     ].filter(Boolean).join("\n");
+    const sourceDetails = appointment.bookingSource ? `\nBooking source: ${appointment.bookingSource}\nDiscount code: ${appointment.discountCode || "None"}` : "";
     const event = {
       id: eventId,
       summary: `Driver medical – ${appointment.firstName} ${appointment.lastName}`,
-      description,
+      description: description + sourceDetails,
       ...(clinic.id === "leicester" ? { colorId: "5" } : {}),
       location: clinic.address,
       start: {
@@ -2110,10 +2114,10 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
   const customerName = `${escapeHtml(appointment.firstName)} ${escapeHtml(appointment.lastName)}`;
   const clinic = clinicDetails(appointment.clinic);
   const appointmentPrice = (Number(appointment.appointmentPrice ?? 4900) / 100).toFixed(2);
-  const balanceRow = appointment.bookingSource === "taxidrivermedicals.com"
+  const balanceRow = appointment.bookingSource
     ? `<tr><td>Pay at the clinic</td><td>\u00a3${(Number(appointment.remainingAmount) / 100).toFixed(2)}</td></tr>`
     : "";
-  const appointmentDetails = `<table class="email-details" role="presentation"><tr><td>Date</td><td>${escapeHtml(displayAppointmentDate(appointment.date))}</td></tr><tr><td>Time</td><td>${escapeHtml(appointment.time)}</td></tr><tr><td>Clinic location</td><td>${escapeHtml(clinic.address)}</td></tr><tr><td>Medical type</td><td>${escapeHtml(appointment.medicalType)}</td></tr>${appointment.council ? `<tr><td>Licensing authority</td><td>${escapeHtml(appointment.council)}</td></tr>` : ""}<tr><td>Appointment price</td><td>£${appointmentPrice}</td></tr>${discountRow}${balanceRow}</table>`;
+  const appointmentDetails = `<table class="email-details" role="presentation"><tr><td>Date</td><td>${escapeHtml(displayAppointmentDate(appointment.date))}</td></tr><tr><td>Time</td><td>${escapeHtml(appointment.time)}</td></tr><tr><td>Clinic location</td><td>${escapeHtml(appointment.bookingSource ? clinic.address.replace(/^5 Peyton Place/, "Peyton Place") : clinic.address)}</td></tr><tr><td>Medical type</td><td>${escapeHtml(appointment.medicalType)}</td></tr>${appointment.council ? `<tr><td>Licensing authority</td><td>${escapeHtml(appointment.council)}</td></tr>` : ""}<tr><td>Appointment price</td><td>£${appointmentPrice}</td></tr>${discountRow}${balanceRow}</table>`;
   const address = [appointment.addressLine1, appointment.addressLine2, appointment.city, appointment.postcode].filter(Boolean).map(escapeHtml).join(", ");
   const addressLine = address ? `<br>${address}` : "";
   let customerSent = Boolean(appointment.customerConfirmationEmailSent || appointment.confirmationEmailSent);
@@ -2139,6 +2143,9 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
     if (!adminSent) {
       const sentRecipients = new Set(appointment.adminConfirmationEmailRecipientsSent || []);
       const adminRecipients = bookingAdminEmailsForClinic(clinic.id);
+      const adminSource = appointment.bookingSource
+        ? `<p><strong>Booking source:</strong> ${escapeHtml(appointment.bookingSource)}<br><strong>Discount code:</strong> ${escapeHtml(appointment.discountCode || "None")}</p>`
+        : "";
       const genericSubject = Number(appointment.paidAmount || 0) > 0
         ? "New paid appointment booking"
         : "New appointment booking – pay at clinic";
@@ -2155,7 +2162,7 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
               ? "PDM Leicester"
               : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
             preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,
-            content: `${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
+            content: `${adminSource}${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
           })
         });
         sentRecipients.add(recipient.toLowerCase());
@@ -2414,35 +2421,43 @@ app.get("/api/direct-booking-confirmation", async (req, res) => {
 });
 
 const TAXI_APPOINTMENT_PRICE = 9500;
-let taxiDiscounts = new Map();
-try {
-  const discounts = JSON.parse(process.env.TAXI_BOOKING_DISCOUNTS || "{}");
-  taxiDiscounts = new Map(Object.entries(discounts)
-    .filter(([code, amount]) => /^[A-Z0-9_-]{1,32}$/.test(code) && Number.isInteger(amount)
-      && amount > 0 && amount <= TAXI_APPOINTMENT_PRICE));
-} catch {
-  console.error("Invalid TAXI_BOOKING_DISCOUNTS configuration");
+const HGV_BOOKING_TYPES = new Set(["D4 / HGV Medical", "D4 / Bus Medical", "D4 / Coach Medical"]);
+const specialistSites = {
+  taxi: { domain: "taxidrivermedicals.com", price: TAXI_APPOINTMENT_PRICE, env: "TAXI_BOOKING_DISCOUNTS" },
+  hgv: { domain: "hgvdrivermedicals.com", price: 6500, env: "HGV_BOOKING_DISCOUNTS" }
+};
+
+for (const [key, site] of Object.entries(specialistSites)) {
+  site.discounts = new Map();
+  try {
+    site.discounts = new Map(Object.entries(JSON.parse(process.env[site.env] || "{}"))
+      .filter(([code, amount]) => /^[A-Z0-9_-]{1,32}$/.test(code) && Number.isInteger(amount)
+        && amount > 0 && amount <= site.price));
+  } catch {
+    console.error("Invalid " + site.env + " configuration");
+  }
+  app.post("/api/" + key + "-booking-quote", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const price = specialistPrice(site, req.body?.discountCode);
+    if (!price) return res.status(400).json({ error: "This discount code is not valid." });
+    res.json(price);
+  });
 }
 
-function taxiBookingPrice(value) {
+function specialistPrice(site, value) {
   const code = String(value || "").trim().toUpperCase();
-  const discountAmount = code ? taxiDiscounts.get(code) : 0;
+  const discountAmount = code ? site.discounts.get(code) : 0;
   if (discountAmount === undefined) return null;
-  return { appointmentPrice: TAXI_APPOINTMENT_PRICE, discountAmount, remainingAmount: TAXI_APPOINTMENT_PRICE - discountAmount };
+  return { appointmentPrice: site.price, discountAmount, remainingAmount: site.price - discountAmount };
 }
-
-app.post("/api/taxi-booking-quote", (req, res) => {
-  res.set("Cache-Control", "no-store");
-  const price = taxiBookingPrice(req.body?.discountCode);
-  if (!price) return res.status(400).json({ error: "This discount code is not valid." });
-  res.json(price);
-});
 
 // Direct booking is the active flow while pre-payment is disabled. The Stripe
 // route above remains intact so payments can be restored with one setting.
-app.post(["/api/book-appointment", "/api/taxi-book-appointment"], async (req, res) => {
+app.post(["/api/book-appointment", "/api/taxi-book-appointment", "/api/hgv-book-appointment"], async (req, res) => {
   const taxiSiteBooking = req.path === "/api/taxi-book-appointment";
-  if (!taxiSiteBooking && BOOKING_PREPAYMENT_REQUIRED) {
+  const hgvSiteBooking = req.path === "/api/hgv-book-appointment";
+  const site = taxiSiteBooking ? specialistSites.taxi : hgvSiteBooking ? specialistSites.hgv : null;
+  if (!site && BOOKING_PREPAYMENT_REQUIRED) {
     return res.status(409).json({ error: "Online payment is required. Please continue to secure checkout." });
   }
   try {
@@ -2464,9 +2479,10 @@ app.post(["/api/book-appointment", "/api/taxi-book-appointment"], async (req, re
     } = req.body;
     
     const medicalType = taxiSiteBooking ? "Taxi / Private-Hire Medical" : requestedMedicalType;
-    const taxiPrice = taxiSiteBooking ? taxiBookingPrice(discountCode) : null;
-    if (taxiSiteBooking && !taxiPrice) return res.status(400).json({ error: "This discount code is not valid." });
-    if (taxiSiteBooking && !Object.hasOwn(CLINICS, clinic)) {
+    if (hgvSiteBooking && !HGV_BOOKING_TYPES.has(medicalType)) return res.status(400).json({ error: "Choose a D4, HGV, bus or coach medical." });
+    const price = site ? specialistPrice(site, discountCode) : null;
+    if (site && !price) return res.status(400).json({ error: "This discount code is not valid." });
+    if (site && !Object.hasOwn(CLINICS, clinic)) {
       return res.status(400).json({ error: "Choose the Greenwich or Leicester clinic." });
     }
 
@@ -2510,7 +2526,7 @@ app.post(["/api/book-appointment", "/api/taxi-book-appointment"], async (req, re
       paidAmount: 0,
       remainingAmount: 4900,
       discountAmount: 0,
-      ...(taxiSiteBooking ? { ...taxiPrice, bookingSource: "taxidrivermedicals.com" } : {}),
+      ...(site ? { ...price, bookingSource: site.domain, discountCode: price.discountAmount ? String(discountCode).trim().toUpperCase() : null } : {}),
       confirmationToken,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       status: "confirmed"
@@ -2550,8 +2566,8 @@ app.post(["/api/book-appointment", "/api/taxi-book-appointment"], async (req, re
       confirmationToken,
       message: "Appointment booked successfully.",
       booking: {
-        date: displayAppointmentDate(date), time, clinic: taxiSiteBooking ? clinicDetails(clinic).address : clinic, medicalType, council: council || null,
-        ...(taxiSiteBooking ? taxiPrice : {})
+        date: displayAppointmentDate(date), time, clinic: site ? clinicDetails(clinic).address.replace(/^5 Peyton Place/, "Peyton Place") : clinic, medicalType, council: council || null,
+        ...(price || {})
       }
     });
   } catch (err) {

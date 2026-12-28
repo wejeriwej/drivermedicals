@@ -1,0 +1,7 @@
+{
+  "hosting": {
+    "site": "hgv-driver-medicals-uk",
+    "public": "hgv-public",
+    "trailingSlash": true
+  }
+}
