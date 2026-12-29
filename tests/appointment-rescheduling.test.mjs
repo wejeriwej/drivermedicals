@@ -1,3 +1,4 @@
+import { bookingBrand } from '../booking-brand.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -67,7 +68,7 @@ test('stale reminder snapshot cannot claim delivery after rescheduling',async()=
  assert.equal(await context.claimWhatsappReminder({},'reminder',new Date(),0),null);assert.equal(writes,0);
 });
 function calendarHarness(failStatus){const requests=[],updates=[];const firestore=Object.assign(()=>{}, {FieldValue:{serverTimestamp:()=>123,delete:()=>null}});
- const context=vm.createContext({bookingCalendarAuth:{request:async r=>{requests.push(r);if(failStatus)throw Object.assign(new Error('Unavailable'),{response:{status:failStatus}})}},bookingCalendarId:'clinic-calendar',calendarEventId:()=> 'deterministic-event',calendarDateTime:(d,t,n=0)=>`${d} ${t} +${n}`,clinicId:x=>x,admin:{firestore},createAppointmentCalendarEvent:async()=>true});
+ const context=vm.createContext({bookingBrand, bookingCalendarAuth:{request:async r=>{requests.push(r);if(failStatus)throw Object.assign(new Error('Unavailable'),{response:{status:failStatus}})}},bookingCalendarId:'clinic-calendar',calendarEventId:()=> 'deterministic-event',calendarDateTime:(d,t,n=0)=>`${d} ${t} +${n}`,clinicId:x=>x,admin:{firestore},createAppointmentCalendarEvent:async()=>true});
  vm.runInContext(source.slice(source.indexOf('async function updateRescheduledCalendarEvent('),source.indexOf('async function createAppointmentCalendarEvent(')),context);
  return {requests,updates,sync:a=>context.updateRescheduledCalendarEvent(a,{update:async v=>updates.push(v)})};
 }

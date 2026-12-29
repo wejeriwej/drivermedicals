@@ -1,4 +1,5 @@
 import express from "express";
+import { bookingBrand } from "./booking-brand.js";
 import { appointmentRescheduler } from "./appointment-rescheduling.js";
 import { appointmentCoordinator } from "./appointment-cancellation.js";
 import fetch from "node-fetch";
@@ -37,22 +38,26 @@ function bookingAdminEmailsForClinic(clinicId) {
 }
 const bookingSenderEmail = process.env.BREVO_SENDER_EMAIL || process.env.GMAIL_USER;
 
-async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Medicals" }) {
+async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Medicals", senderEmail = bookingSenderEmail, replyTo = senderEmail }) {
   const recipients = Array.isArray(to) ? to : [to];
+  const apiKey = senderEmail === "info@taxidrivermedicals.com"
+    ? process.env.TAXI_BREVO_API_KEY || process.env.BREVO_API_KEY
+    : process.env.BREVO_API_KEY;
 
   // Render cannot reliably establish Gmail SMTP connections. Prefer Brevo's
   // HTTPS API whenever it is configured, then retain Gmail as a fallback.
-  if (process.env.BREVO_API_KEY && bookingSenderEmail) {
+  if (apiKey && senderEmail) {
     const response = await fetch("https://api.brevo.com/v3/smtp/email", {
       timeout: 10000,
       method: "POST",
       headers: {
-        "api-key": process.env.BREVO_API_KEY,
+        "api-key": apiKey,
         "content-type": "application/json",
         accept: "application/json"
       },
       body: JSON.stringify({
-        sender: { name: senderName, email: bookingSenderEmail },
+        sender: { name: senderName, email: senderEmail },
+        replyTo: { name: senderName, email: replyTo },
         to: recipients.map(email => ({ email })),
         subject,
         htmlContent: html
@@ -66,10 +71,12 @@ async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Me
     return response.json();
   }
 
+  if (senderEmail === "info@taxidrivermedicals.com") throw new Error("Taxi Driver Medicals requires the verified sender in the HTTPS email provider");
   if (bookingEmailTransport) {
     return bookingEmailTransport.sendMail({
       to: recipients,
       from: { name: senderName, address: process.env.GMAIL_USER },
+      replyTo,
       subject,
       html
     });
@@ -1771,9 +1778,10 @@ function getMedicalFormGuidance(appointment) {
 }
 
 function gpRequestTemplate(appointment, records) {
+  const brand = bookingBrand(appointment);
   const authority = appointment.council || appointment.medicalType || "my driver medical";
   const subject = `Patient request for a copy of my ${records.level.toLowerCase()}`;
-  const body = `Dear GP surgery,\n\nI am a patient at your practice and I am arranging my own driver medical for ${authority} with Pro Driver Medicals.\n\nMy licensing requirements mean I need a copy of my ${records.level}. Please send it to me securely by email or let me know when I can collect a paper copy to take to my appointment.\n\nThis request is from me as the patient. Pro Driver Medicals is not requesting or receiving my records on my behalf.\n\nPlease let me know if you need identification or a consent form from me.\n\nKind regards,\n\n[Your full name]\n[Date of birth]\n[Address]`;
+  const body = `Dear GP surgery,\n\nI am a patient at your practice and I am arranging my own driver medical for ${authority} with ${brand.name}.\n\nMy licensing requirements mean I need a copy of my ${records.level}. Please send it to me securely by email or let me know when I can collect a paper copy to take to my appointment.\n\nThis request is from me as the patient. ${brand.name} is not requesting or receiving my records on my behalf.\n\nPlease let me know if you need identification or a consent form from me.\n\nKind regards,\n\n[Your full name]\n[Date of birth]\n[Address]`;
   return { subject, body, href: `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}` };
 }
 
@@ -1812,8 +1820,8 @@ function appointmentChecklistHtml(appointment, records) {
   return `<div class="email-checklist"><h3>What to bring to your appointment</h3><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:separate;border-spacing:0 12px;">${rows.join("")}</table></div>`;
 }
 
-function bookingEmailHtml({ title, preview, content }) {
-  return `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:0;background:#f4f7f5;font-family:Arial,Helvetica,sans-serif;color:#17231e;"><div style="max-width:680px;margin:0 auto;padding:28px 16px;"><div style="padding:24px 28px;background:#0d5d48;border-radius:18px 18px 0 0;color:#ffffff;"><div style="font-size:13px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#bce9d7;">Pro Driver Medicals</div><h1 style="margin:8px 0 0;font-size:29px;line-height:1.18;color:#ffffff;">${escapeHtml(title)}</h1></div><div style="padding:28px;background:#ffffff;border-radius:0 0 18px 18px;box-shadow:0 8px 24px rgba(23,35,30,.08);"><p style="margin:0 0 22px;color:#53625b;font-size:16px;line-height:1.6;">${preview}</p>${content}<p style="margin:28px 0 0;padding-top:22px;border-top:1px solid #e2e9e5;color:#53625b;font-size:14px;line-height:1.6;">Need help? Call <a href="tel:+447501762582" style="color:#0d5d48;font-weight:700;text-decoration:none;">07501762582</a>.</p></div></div><style>.email-details{width:100%;border-collapse:collapse;margin:20px 0;background:#edf8f2;border-radius:12px;overflow:hidden}.email-details td{padding:10px 14px;border-bottom:1px solid #d9eee2;font-size:14px;line-height:1.45}.email-details tr:last-child td{border:0}.email-details td:first-child{width:38%;color:#486258;font-weight:700}.email-checklist{margin-top:26px}.email-checklist h3,.email-records h3,.email-travel h3{margin:0 0 14px;color:#17382c;font-size:19px}.email-checklist ul,.email-records ol{margin:0;padding:0;list-style:none}.email-checklist li{display:flex;gap:11px;margin:0 0 12px;padding:13px;background:#f7faf8;border-radius:10px;color:#4d5e56;font-size:14px;line-height:1.5}.email-number{display:inline-block;flex:0 0 25px;width:25px;height:25px;border-radius:50%;background:#0d5d48;color:#fff;font-size:12px;line-height:25px;text-align:center;font-weight:700}.email-records{margin-top:28px;padding:20px;background:#fff8e9;border-radius:12px}.email-records li{margin:0 0 9px;padding-left:22px;position:relative;color:#5d553c;font-size:14px;line-height:1.5}.email-records li:before{content:'✓';position:absolute;left:0;color:#a06609;font-weight:700}.email-travel{margin-top:24px;padding:20px;border:1px solid #d7e8df;border-radius:12px;background:#f6faf8;color:#4d5e56;font-size:14px;line-height:1.55}.email-travel p{margin:9px 0}.email-travel .email-address{padding:12px 14px;border-left:4px solid #0d5d48;background:#edf8f2;border-radius:7px;color:#294b3e}.email-arrival{margin-top:18px;padding:18px;background:#edf8f2;border:1px solid #d7e8df;border-radius:10px;text-align:center;color:#294b3e}.email-arrival p{margin:0!important;text-align:left}</style></body></html>`;
+function bookingEmailHtml({ title, preview, content, brandName = "Pro Driver Medicals" }) {
+  return `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:0;background:#f4f7f5;font-family:Arial,Helvetica,sans-serif;color:#17231e;"><div style="max-width:680px;margin:0 auto;padding:28px 16px;"><div style="padding:24px 28px;background:#0d5d48;border-radius:18px 18px 0 0;color:#ffffff;"><div style="font-size:13px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#bce9d7;">${escapeHtml(brandName)}</div><h1 style="margin:8px 0 0;font-size:29px;line-height:1.18;color:#ffffff;">${escapeHtml(title)}</h1></div><div style="padding:28px;background:#ffffff;border-radius:0 0 18px 18px;box-shadow:0 8px 24px rgba(23,35,30,.08);"><p style="margin:0 0 22px;color:#53625b;font-size:16px;line-height:1.6;">${preview}</p>${content}<p style="margin:28px 0 0;padding-top:22px;border-top:1px solid #e2e9e5;color:#53625b;font-size:14px;line-height:1.6;">Need help? Call <a href="tel:+447501762582" style="color:#0d5d48;font-weight:700;text-decoration:none;">07501762582</a>.</p></div></div><style>.email-details{width:100%;border-collapse:collapse;margin:20px 0;background:#edf8f2;border-radius:12px;overflow:hidden}.email-details td{padding:10px 14px;border-bottom:1px solid #d9eee2;font-size:14px;line-height:1.45}.email-details tr:last-child td{border:0}.email-details td:first-child{width:38%;color:#486258;font-weight:700}.email-checklist{margin-top:26px}.email-checklist h3,.email-records h3,.email-travel h3{margin:0 0 14px;color:#17382c;font-size:19px}.email-checklist ul,.email-records ol{margin:0;padding:0;list-style:none}.email-checklist li{display:flex;gap:11px;margin:0 0 12px;padding:13px;background:#f7faf8;border-radius:10px;color:#4d5e56;font-size:14px;line-height:1.5}.email-number{display:inline-block;flex:0 0 25px;width:25px;height:25px;border-radius:50%;background:#0d5d48;color:#fff;font-size:12px;line-height:25px;text-align:center;font-weight:700}.email-records{margin-top:28px;padding:20px;background:#fff8e9;border-radius:12px}.email-records li{margin:0 0 9px;padding-left:22px;position:relative;color:#5d553c;font-size:14px;line-height:1.5}.email-records li:before{content:'✓';position:absolute;left:0;color:#a06609;font-weight:700}.email-travel{margin-top:24px;padding:20px;border:1px solid #d7e8df;border-radius:12px;background:#f6faf8;color:#4d5e56;font-size:14px;line-height:1.55}.email-travel p{margin:9px 0}.email-travel .email-address{padding:12px 14px;border-left:4px solid #0d5d48;background:#edf8f2;border-radius:7px;color:#294b3e}.email-arrival{margin-top:18px;padding:18px;background:#edf8f2;border:1px solid #d7e8df;border-radius:10px;text-align:center;color:#294b3e}.email-arrival p{margin:0!important;text-align:left}</style></body></html>`;
 }
 
 const bookingCalendarId = process.env.GOOGLE_CALENDAR_ID?.trim();
@@ -1871,6 +1879,7 @@ async function updateRescheduledCalendarEvent(appointment, appointmentRef) {
         url: "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(bookingCalendarId) + "/events/" + encodeURIComponent(eventId),
         method: "PATCH", params: { sendUpdates: "none" },
         data: {
+          summary: `${bookingBrand(appointment).calendarLabel} – ${appointment.firstName} ${appointment.lastName}`,
           start: { dateTime: calendarDateTime(appointment.date, appointment.time), timeZone: "Europe/London" },
           end: { dateTime: calendarDateTime(appointment.date, appointment.time, duration), timeZone: "Europe/London" }
         }
@@ -1895,6 +1904,7 @@ async function createAppointmentCalendarEvent(appointment, appointmentRef) {
 
   try {
     const clinic = clinicDetails(appointment.clinic);
+    const brand = bookingBrand(appointment);
     const durationMinutes = Number(appointment.durationMinutes) || (clinic.id === "leicester" ? 20 : 30);
     const eventId = calendarEventId(appointmentRef);
     const description = [
@@ -1910,7 +1920,7 @@ async function createAppointmentCalendarEvent(appointment, appointmentRef) {
     const sourceDetails = appointment.bookingSource ? `\nBooking source: ${appointment.bookingSource}\nDiscount code: ${appointment.discountCode || "None"}` : "";
     const event = {
       id: eventId,
-      summary: `Driver medical – ${appointment.firstName} ${appointment.lastName}`,
+      summary: `${brand.calendarLabel} – ${appointment.firstName} ${appointment.lastName}`,
       description: description + sourceDetails,
       ...(clinic.id === "leicester" ? { colorId: "5" } : {}),
       location: clinic.address,
@@ -1932,7 +1942,7 @@ async function createAppointmentCalendarEvent(appointment, appointmentRef) {
         ]
       },
       extendedProperties: {
-        private: { appointmentId: appointmentRef.id, source: "pro-driver-medicals" }
+        private: { appointmentId: appointmentRef.id, source: brand.taxi ? "taxi-driver-medicals" : "pro-driver-medicals" }
       }
     };
 
@@ -2091,11 +2101,13 @@ function isTaxiMedical(appointment) {
 
 function whatsappTemplateName(appointment) {
   const location = clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "leicester" : "london";
+  if (bookingBrand(appointment).taxi) return `taxi_driver_medicals_${location}_taxi`;
   const medical = isTaxiMedical(appointment) ? "taxi" : "other";
   return `appointment_notice_${location}_${medical}`;
 }
 
 function whatsappMedicalLabel(appointment) {
+  if (bookingBrand(appointment).taxi) return "Taxi medical";
   if (isTaxiMedical(appointment)) return "Taxi and HGV medical";
   const value = String(appointment.medicalType || "Driver medical").replace(/\s*\/\s*/g, "/").trim();
   return value || "Driver medical";
@@ -2228,6 +2240,8 @@ async function sendAppointmentEmails(appointment, appointmentRef) {
 }
 
 async function deliverAppointmentEmails(appointment, appointmentRef) {
+  const brand = bookingBrand(appointment);
+  const senderEmail = brand.email || bookingSenderEmail;
   const discount = Number(appointment.discountAmount || 0);
   const discountRow = discount > 0
     ? `<tr><td>Promotion discount</td><td>−£${(discount / 100).toFixed(2)}</td></tr>`
@@ -2251,10 +2265,12 @@ async function deliverAppointmentEmails(appointment, appointmentRef) {
     if (!customerSent) {
     await sendBookingEmail({
       to: appointment.email,
-      subject: "Your Pro Driver Medicals Appointment Confirmation",
+      senderName: brand.name, senderEmail, replyTo: senderEmail,
+      subject: `Your ${brand.name} Appointment Confirmation`,
       html: bookingEmailHtml({
+        brandName: brand.name,
         title: "Your appointment is confirmed",
-        preview: `Dear ${customerName}, your driver medical appointment is confirmed.`,
+        preview: `Dear ${customerName}, your ${brand.medicalLabel} appointment is confirmed.`,
         content: `${appointmentDetails}${customerRecords ? recordsRequirementHtml(appointment, customerRecords) : ""}${appointmentChecklistHtml(appointment, customerRecords)}${customerRecords ? recordsRequestHtml(appointment, customerRecords) : ""}${parkingNoticeHtml(appointment)}`
       })
     });
@@ -2283,10 +2299,12 @@ async function deliverAppointmentEmails(appointment, appointmentRef) {
           && recipient.toLowerCase() === "admin.prodrivermedicals@gmail.com";
         await sendBookingEmail({
           to: recipient,
-          senderName: isLeicesterAdmin ? "PDM Leicester" : "Pro Driver Medicals",
+          senderName: brand.taxi ? brand.name : isLeicesterAdmin ? "PDM Leicester" : brand.name,
+          senderEmail, replyTo: senderEmail,
           subject: genericSubject,
           html: bookingEmailHtml({
-            title: isLeicesterAdmin
+            brandName: brand.name,
+            title: !brand.taxi && isLeicesterAdmin
               ? "PDM Leicester"
               : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
             preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,

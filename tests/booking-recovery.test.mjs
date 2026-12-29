@@ -1,3 +1,4 @@
+import { bookingBrand } from '../booking-brand.js';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
@@ -10,7 +11,7 @@ function emailHarness(failRecipient) {
   const calls = [];
   const stored = {};
   const context = vm.createContext({
-    console: { error() {} }, admin: { firestore: { FieldValue: { arrayUnion: value => [value] } } },
+    bookingBrand, bookingSenderEmail: "admin@prodrivermedicals.com", console: { error() {} }, admin: { firestore: { FieldValue: { arrayUnion: value => [value] } } },
     bookingAdminEmailsForClinic: () => ['admin@example.com'],
     sendBookingEmail: async ({ to }) => { calls.push(to); if (to === failRecipient || (to === 'admin@example.com' && failRecipient === 'admin')) throw new Error('Provider unavailable'); },
     escapeHtml: value => String(value || ''), displayAppointmentDate: () => '',
@@ -118,7 +119,7 @@ test('calendar backfill includes every upcoming confirmed booking without an eve
 test('WhatsApp reminders use London time, the 36-hour rule and quiet hours', () => {
   const code = source.slice(source.indexOf('const whatsappConfig'), source.indexOf('async function sendAppointmentEmails('));
   const context = {
-    process: { env: {} }, fetch() {}, console,
+    bookingBrand, process: { env: {} }, fetch() {}, console,
     app: { post() {} },
     admin: { firestore() {} },
     isDateKey: value => /^\d{4}-\d{2}-\d{2}$/.test(value),

@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {bookingBrand} from '../booking-brand.js';
+const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
+const taxi={bookingSource:'taxidrivermedicals.com',firstName:'Test',lastName:'Customer',email:'customer@example.com',phone:'07501762582',medicalType:'Taxi / Private-Hire Medical',council:'TfL',clinic:'London Clinic',date:'2027-01-05',time:'10:00am',appointmentPrice:9500,remainingAmount:9500,whatsappReminderConsent:true};
+
+test('brand selection uses the booking website, not medical type',()=>{
+ assert.equal(bookingBrand(taxi).name,'Taxi Driver Medicals');assert.equal(bookingBrand(taxi).email,'info@taxidrivermedicals.com');
+ assert.equal(bookingBrand({...taxi,bookingSource:undefined}).name,'Pro Driver Medicals');
+ assert.equal(bookingBrand({...taxi,bookingSource:'hgvdrivermedicals.com'}).name,'Pro Driver Medicals');
+ assert.equal(bookingBrand({...taxi,bookingSource:'taxidrivermedicals.com.evil.example'}).taxi,false);
+});
+function emailContext(){const sent=[];const updates=[];
+ const context=vm.createContext({clinicId:()=>"greenwich",bookingBrand,bookingSenderEmail:'admin@prodrivermedicals.com',console,
+ admin:{firestore:{FieldValue:{arrayUnion:x=>[x]}}},
+ clinicDetails:()=>({id:'greenwich',address:'5 Peyton Place, Greenwich, London, SE10 8RS'}),
+ displayAppointmentDate:date=>date,bookingAdminEmailsForClinic:()=>['admin.prodrivermedicals@gmail.com'],
+ sendBookingEmail:async data=>sent.push(data)});
+ vm.runInContext(source.slice(source.indexOf('function escapeHtml('),source.indexOf('const bookingCalendarId')),context);
+ vm.runInContext(source.slice(source.indexOf('async function sendAppointmentEmails('),source.indexOf('const confirmationTasks')),context);
+ return {sent,updates,send:a=>context.deliverAppointmentEmails(a,{update:async values=>updates.push(values)})};
+}
+test('Taxi customer and admin confirmations use Taxi sender and brand throughout',async()=>{
+ const h=emailContext();assert.equal(await h.send(taxi),true);assert.ok(h.sent.length>1);
+ for(const email of h.sent){assert.equal(email.senderName,'Taxi Driver Medicals');assert.equal(email.senderEmail,'info@taxidrivermedicals.com');assert.equal(email.replyTo,'info@taxidrivermedicals.com');assert.doesNotMatch(decodeURIComponent(email.html.replace(/%(?![0-9A-Fa-f]{2})/g,"%25")),/Pro Driver Medicals|prodrivermedicals\.com|PDM Leicester/);assert.match(email.html,/Taxi Driver Medicals/)}
+ assert.equal(h.sent[0].subject,'Your Taxi Driver Medicals Appointment Confirmation');
+ assert.match(decodeURIComponent(h.sent[0].html.replace(/%(?![0-9A-Fa-f]{2})/g,"%25")),/with Taxi Driver Medicals/);
+ assert.match(h.sent[0].html,/95\.00/);
+});
+test('other sites retain existing branding and sender',async()=>{
+ const h=emailContext();await h.send({...taxi,bookingSource:'hgvdrivermedicals.com'});
+ assert.equal(h.sent[0].senderName,'Pro Driver Medicals');assert.equal(h.sent[0].senderEmail,'admin@prodrivermedicals.com');assert.match(h.sent[0].html,/Pro Driver Medicals/);
+});
+test('email provider request sets actual From and Reply-To to the Taxi mailbox',async()=>{
+ let payload;const context=vm.createContext({process:{env:{BREVO_API_KEY:'test-key'}},bookingSenderEmail:'admin@prodrivermedicals.com',bookingEmailTransport:null,fetch:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({messageId:'test'})}}});
+ vm.runInContext(source.slice(source.indexOf('async function sendBookingEmail('),source.indexOf('const app = express')),context);
+ await context.sendBookingEmail({to:'customer@example.com',subject:'Test',html:'Test',senderName:'Taxi Driver Medicals',senderEmail:'info@taxidrivermedicals.com'});
+ assert.deepEqual(payload.sender,{name:'Taxi Driver Medicals',email:'info@taxidrivermedicals.com'});assert.equal(payload.replyTo.email,'info@taxidrivermedicals.com');
+});
+test('Taxi messages cannot silently fall back to the Pro Gmail sender',async()=>{
+ const context=vm.createContext({process:{env:{}},bookingSenderEmail:'admin@prodrivermedicals.com',bookingEmailTransport:{sendMail:()=>assert.fail('wrong sender fallback')}});
+ vm.runInContext(source.slice(source.indexOf('async function sendBookingEmail('),source.indexOf('const app = express')),context);
+ await assert.rejects(context.sendBookingEmail({to:'customer@example.com',senderEmail:'info@taxidrivermedicals.com'}),/verified sender/);
+});
+test('Taxi calendar creation uses Taxi Medical while sharing the same calendar',async()=>{
+ const requests=[];const firestore=Object.assign(()=>{}, {FieldValue:{serverTimestamp:()=>123,delete:()=>null}});
+ const context=vm.createContext({bookingBrand,bookingCalendarAuth:{request:async r=>requests.push(r)},bookingCalendarId:'shared-calendar',calendarEventId:()=> 'existing-booking-event',calendarDateTime:()=> '2027-01-05T10:00:00',clinicDetails:()=>({id:'greenwich',address:'5 Peyton Place'}),admin:{firestore},console});
+ vm.runInContext(source.slice(source.indexOf('async function createAppointmentCalendarEvent('),source.indexOf('async function backfillUpcomingCalendarEvents(')),context);
+ assert.equal(await context.createAppointmentCalendarEvent(taxi,{id:'booking',update:async()=>{}}),true);
+ assert.equal(requests[0].data.summary,'Taxi Medical – Test Customer');assert.equal(requests[0].data.id,'existing-booking-event');assert.equal(requests[0].params.sendUpdates,'none');
+});
+test('Taxi WhatsApp template routing is separate for both clinics',()=>{
+ const context=vm.createContext({bookingBrand,clinicId:x=>String(x).toLowerCase().includes('leicester')?'leicester':'greenwich'});
+ vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappAppointmentMessage(')),context);
+ assert.equal(context.whatsappTemplateName(taxi),'taxi_driver_medicals_london_taxi');
+ assert.equal(context.whatsappTemplateName({...taxi,clinicId:'leicester'}),'taxi_driver_medicals_leicester_taxi');
+ assert.equal(context.whatsappMedicalLabel(taxi),'Taxi medical');
+ assert.equal(context.whatsappTemplateName({...taxi,bookingSource:undefined}),'appointment_notice_london_taxi');
+});
+test('Taxi template bodies contain only Taxi branding',()=>{
+ const templates=readFileSync(new URL('../TAXI-WHATSAPP-TEMPLATES.md',import.meta.url),'utf8');
+ assert.match(templates,/taxi_driver_medicals_london_taxi/);assert.match(templates,/taxi_driver_medicals_leicester_taxi/);assert.doesNotMatch(templates,/Pro Driver Medicals/);assert.match(templates,/Taxi Driver Medicals/);
+});
+
+
