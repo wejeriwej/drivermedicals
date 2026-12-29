@@ -2336,6 +2336,8 @@ app.post("/api/create-booking-checkout", async (req, res) => {
 
   try {
     await admin.firestore().runTransaction(async transaction => {
+      const dayLock = admin.firestore().collection("bookingDayLocks").doc(`${selectedClinic}_${date}`);
+      await transaction.get(dayLock);
       const existing = await transaction.get(appointmentRef);
       const sameDay = await transaction.get(admin.firestore().collection("appointments").where("date", "==", date));
       if ((existing.exists && appointmentBlocksSlot(existing.data())) || sameDay.docs.some(doc => {
@@ -2346,6 +2348,7 @@ app.post("/api/create-booking-checkout", async (req, res) => {
         error.code = "SLOT_TAKEN";
         throw error;
       }
+      transaction.set(dayLock, { updatedAt: admin.firestore.FieldValue.serverTimestamp() });
       transaction.set(appointmentRef, appointmentData);
     });
 
@@ -2589,6 +2592,8 @@ app.post(["/api/book-appointment", "/api/taxi-book-appointment", "/api/hgv-book-
     const appointmentRef = db.collection("appointments").doc(appointmentId);
     try {
       await db.runTransaction(async transaction => {
+        const dayLock = db.collection("bookingDayLocks").doc(`${selectedClinic}_${date}`);
+        await transaction.get(dayLock);
         const existingBooking = await transaction.get(appointmentRef);
         const sameDay = await transaction.get(db.collection("appointments").where("date", "==", date));
         if (existingBooking.exists || sameDay.docs.some(doc => {
@@ -2599,6 +2604,7 @@ app.post(["/api/book-appointment", "/api/taxi-book-appointment", "/api/hgv-book-
           slotError.code = "SLOT_TAKEN";
           throw slotError;
         }
+        transaction.set(dayLock, { updatedAt: admin.firestore.FieldValue.serverTimestamp() });
         transaction.create(appointmentRef, appointmentData);
       });
     } catch (bookingError) {
