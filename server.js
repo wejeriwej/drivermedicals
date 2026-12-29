@@ -2130,7 +2130,7 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
       type: "template",
       template: {
         name: whatsappTemplateName(appointment),
-        language: { code: whatsappConfig.language },
+        language: { code: bookingBrand(appointment).taxi ? "en_GB" : whatsappConfig.language },
         components: [{
           type: "body",
           parameters: [

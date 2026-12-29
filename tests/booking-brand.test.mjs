@@ -64,4 +64,15 @@ test('Taxi template bodies contain only Taxi branding',()=>{
  assert.match(templates,/taxi_driver_medicals_london_taxi/);assert.match(templates,/taxi_driver_medicals_leicester_taxi/);assert.doesNotMatch(templates,/Pro Driver Medicals/);assert.match(templates,/Taxi Driver Medicals/);
 });
 
+test('Taxi WhatsApp requests use the UK English templates without changing other sites',async()=>{
+ let payload;
+ const context=vm.createContext({bookingBrand,clinicId:()=> 'greenwich',normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en'},fetch:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({messages:[{id:'test'}]})}}});
+ vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappBookingConfirmation(')),context);
+ await context.sendWhatsappAppointmentMessage(taxi,'confirmation',null);
+ assert.equal(payload.template.language.code,'en_GB');
+ assert.equal(payload.template.components[0].parameters.length,4);
+ await context.sendWhatsappAppointmentMessage({...taxi,bookingSource:undefined},'confirmation',null);
+ assert.equal(payload.template.language.code,'en');
+});
+
 
