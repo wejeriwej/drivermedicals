@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Manage appointments | Pro Driver Medicals</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef6f4;color:#173d37;font:16px/1.5 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:40px 20px}section,article{background:white;border:1px solid #cbded8;border-radius:16px;padding:24px;margin:18px 0}h1{line-height:1.15}label{display:grid;gap:6px}input,select,button{font:inherit;border:1px solid #a1bfb5;border-radius:8px;padding:12px}button{cursor:pointer;background:#096b58;color:white;font-weight:650}button:disabled{opacity:.55;cursor:wait}.controls{display:flex;gap:16px;flex-wrap:wrap;align-items:end}.controls label{flex:1;min-width:180px}.danger{background:#a52c25}.secondary{background:#e4eeea;color:#173d37}#message{white-space:pre-line}article p{margin:6px 0;overflow-wrap:anywhere}dialog{max-width:480px;border:0;border-radius:16px;padding:26px;box-shadow:0 20px 80px #0005}dialog::backdrop{background:#0008}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}[hidden]{display:none!important}.note{color:#50675f}
+</style></head><body><main><h1>Manage appointments</h1><p>Bookings from Pro Driver Medicals, Taxi Driver Medicals and HGV Driver Medicals.</p>
+<section id="login"><form id="login-form"><label>Clinic dashboard password<input type="password" id="password" autocomplete="current-password" required></label><p class="note">Use the same password as the clinic availability dashboard.</p><button>Open appointments</button></form></section>
+<section id="dashboard" hidden><div class="controls"><label>Clinic<select id="clinic"><option value="greenwich">London — Greenwich</option><option value="leicester">Leicester</option></select></label><label>Appointment date<input type="date" id="date" required></label><button id="refresh">Load appointments</button><button class="secondary" id="logout">Sign out</button></div><p class="note">Cancelling frees the time across all three websites, removes the calendar event and stops reminders. No customer email or WhatsApp is sent. Payments are not automatically refunded.</p><div id="bookings"></div></section><p id="message" role="status" aria-live="polite"></p>
+<dialog id="confirm"><h2>Cancel this appointment?</h2><p id="selected"></p><p>The time will become available again. The customer will receive no cancellation message.</p><div class="actions"><button class="secondary" id="keep">Keep appointment</button><button class="danger" id="cancel">Cancel appointment</button></div></dialog>
+<script type="module">
+let password='', chosen=null;
+const $=s=>document.querySelector(s), message=$('#message');
+$('#date').value=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'});
+async function api(path,method='GET'){
+ const response=await fetch(path,{method,headers:{'x-clinic-admin-password':password},cache:'no-store'});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(data.error||'Request failed. Reload before retrying.');
+ return data;
+}
+function text(tag,value,parent){const node=document.createElement(tag);node.textContent=value;parent.append(node);return node}
+async function load(){
+ $('#refresh').disabled=true;$('#bookings').replaceChildren();
+ try{
+  const {appointments}=await api(`/api/admin/appointments?date=${encodeURIComponent($('#date').value)}&clinic=${encodeURIComponent($('#clinic').value)}`);
+  $('#login').hidden=true;$('#dashboard').hidden=false;
+  if(!appointments.length)text('p','No appointments for this clinic and date.',$('#bookings'));
+  for(const a of appointments){const card=document.createElement('article');$('#bookings').append(card);
+   text('h2',`${a.time} — ${a.firstName||''} ${a.lastName||''}`,card);
+   text('p',`${a.medicalType||'Driver medical'} · ${a.email||''}`,card);text('p',`Booked through ${a.source}`,card);
+   text('p',a.status==='cancelled'?'Cancelled — reminders stopped':a.status,card);
+   if(a.status==='confirmed'||(a.status==='cancelled'&&a.calendarCancellationStatus!=='removed')){
+    const button=text('button',a.status==='cancelled'?'Retry calendar update':'Cancel appointment',card);button.type='button';button.className='danger';
+    button.onclick=()=>{chosen=a;$('#selected').textContent=`${a.firstName||''} ${a.lastName||''} — ${a.date} at ${a.time} (${a.email||''})`;$('#confirm').showModal()};
+   }
+   if(a.status==='cancelled')text('p',a.calendarCancellationStatus==='removed'?'Calendar updated.':'Calendar update pending — automatic retries are running.',card);
+  }
+ }finally{$('#refresh').disabled=false}
+}
+$('#login-form').onsubmit=async e=>{e.preventDefault();password=$('#password').value;message.textContent='Loading…';try{await load();$('#password').value='';message.textContent=''}catch(error){message.textContent=error.message}};
+$('#refresh').onclick=()=>{message.textContent='';load().catch(error=>message.textContent=error.message)};
+$('#logout').onclick=()=>{password='';$('#dashboard').hidden=true;$('#login').hidden=false;$('#bookings').replaceChildren();message.textContent=''};
+$('#keep').onclick=()=>$('#confirm').close();
+$('#cancel').onclick=async()=>{const appointment=chosen;$('#cancel').disabled=true;try{
+ const result=await api(`/api/admin/appointments/${encodeURIComponent(appointment.id)}/cancel`,'POST');
+ $('#confirm').close();await load();message.textContent=result.calendarUpdated?'Cancelled. Slot released, calendar updated and reminders stopped. No customer notification sent.':'Cancelled and slot released. Reminders stopped. Calendar update is pending and will retry automatically. No customer notification sent.';
+}catch(error){$('#confirm').close();message.textContent=error.message}finally{$('#cancel').disabled=false}};
+</script></main></body></html>

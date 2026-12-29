@@ -1,4 +1,5 @@
 import express from "express";
+import { appointmentCoordinator } from "./appointment-cancellation.js";
 import fetch from "node-fetch";
 import cors from "cors";
 import "dotenv/config";
@@ -1574,6 +1575,40 @@ app.put("/api/admin/clinic-availability", requireClinicAvailabilityAdmin, async 
   }
 });
 
+// Private administration: never expose customer details through public booking APIs.
+app.get("/api/admin/appointments", requireClinicAvailabilityAdmin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isDateKey(req.query.date)) return res.status(400).json({ error: "Choose a valid date" });
+  try {
+    const snapshot = await admin.firestore().collection("appointments").where("date", "==", req.query.date).get();
+    const appointments = snapshot.docs.map(doc => {
+      const a = doc.data();
+      return { id: doc.id, firstName: a.firstName, lastName: a.lastName, email: a.email,
+        medicalType: a.medicalType, date: a.date, time: a.time, status: a.status,
+        clinic: clinicId(a.clinicId || a.clinic), source: a.bookingSource || "prodrivermedicals.com",
+        calendarCancellationStatus: a.calendarCancellationStatus || null };
+    }).filter(a => a.clinic === clinicId(req.query.clinic))
+      .sort((a, b) => timeSlotMinutes(a.time) - timeSlotMinutes(b.time));
+    res.json({ appointments });
+  } catch (error) { res.status(500).json({ error: "Unable to load appointments" }); }
+});
+
+app.post("/api/admin/appointments/:id/cancel", requireClinicAvailabilityAdmin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!/^[a-zA-Z0-9_-]{1,150}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid appointment" });
+  try {
+    const ref = admin.firestore().collection("appointments").doc(req.params.id);
+    res.json(await cancellations.cancel(ref));
+  } catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : "Unable to cancel appointment. Reload before retrying." }); }
+});
+
+async function retryCancelledCalendarEvents() {
+  const snapshot = await admin.firestore().collection("appointments").where("status", "==", "cancelled").get();
+  for (const document of snapshot.docs) {
+    if (document.data().calendarCancellationStatus !== "removed") await cancellations.removeCalendar(document.ref);
+  }
+}
+
 // Get available dates for the calendar
 app.get("/api/available-dates", async (req, res) => {
   res.set("X-Booking-Rules-Version", "same-day-evening-20261105");
@@ -1654,6 +1689,7 @@ app.get("/api/available-slots/:date", async (req, res) => {
 });
 
 function appointmentBlocksSlot(data) {
+  if (data.status === "cancelled") return false;
   if (data.status !== "payment_pending") return true;
   const expiry = data.expiresAt?.toMillis?.() || 0;
   return expiry > Date.now();
@@ -1770,7 +1806,16 @@ function calendarEventId(appointmentRef) {
   return `pdm${createHash("sha256").update(appointmentRef.id).digest("hex").slice(0, 40)}`;
 }
 
+const cancellations = appointmentCoordinator({
+  db: admin.firestore(), fields: admin.firestore.FieldValue,
+  calendarAuth: bookingCalendarAuth, calendarId: bookingCalendarId, eventIdFor: calendarEventId
+});
+
 async function syncAppointmentCalendarEvent(appointment, appointmentRef) {
+  return cancellations.effect(appointmentRef, current => createAppointmentCalendarEvent(current, appointmentRef));
+}
+
+async function createAppointmentCalendarEvent(appointment, appointmentRef) {
   if (!bookingCalendarAuth) return false;
   if (appointment.googleCalendarEventId) return true;
 
@@ -2022,7 +2067,7 @@ async function sendWhatsappBookingConfirmation(appointment, appointmentRef) {
   const claimed = await claimWhatsappReminder(appointmentRef, "confirmation", new Date());
   if (!claimed) return false;
   try {
-    const messageId = await sendWhatsappAppointmentMessage(claimed, "confirmation", null);
+    const messageId = await cancellations.effect(appointmentRef, current => sendWhatsappAppointmentMessage(current, "confirmation", null));
     await appointmentRef.set({ whatsappReminders: { confirmation: {
       status: "sent", messageId, sentAt: admin.firestore.FieldValue.serverTimestamp()
     } } }, { merge: true });
@@ -2071,7 +2116,7 @@ async function processAppointmentReminders(now = new Date()) {
       const claimed = await claimWhatsappReminder(document.ref, reminderKey, now);
       if (!claimed) continue;
       try {
-        const messageId = await sendWhatsappAppointmentMessage(claimed, "reminder", reminder.timing);
+        const messageId = await cancellations.effect(document.ref, current => sendWhatsappAppointmentMessage(current, "reminder", reminder.timing));
         await document.ref.set({ whatsappReminders: { [reminderKey]: {
           status: "sent", messageId, sentAt: admin.firestore.FieldValue.serverTimestamp()
         } } }, { merge: true });
@@ -2103,6 +2148,10 @@ app.post("/api/tasks/process-appointment-reminders", async (req, res) => {
 });
 
 async function sendAppointmentEmails(appointment, appointmentRef) {
+  return cancellations.effect(appointmentRef, current => deliverAppointmentEmails(current, appointmentRef));
+}
+
+async function deliverAppointmentEmails(appointment, appointmentRef) {
   const discount = Number(appointment.discountAmount || 0);
   const discountRow = discount > 0
     ? `<tr><td>Promotion discount</td><td>−£${(discount / 100).toFixed(2)}</td></tr>`
@@ -2205,6 +2254,7 @@ async function completePaidAppointment(session) {
     if (appointment.stripeCheckoutSessionId && appointment.stripeCheckoutSessionId !== session.id) {
       throw new Error("Payment session does not match the appointment reservation; manual reconciliation required");
     }
+    if (appointment.status === "cancelled") return;
     if (appointment.status === "confirmed") {
       confirmedAppointment = appointment;
       return;
@@ -2268,7 +2318,7 @@ app.post("/api/create-booking-checkout", async (req, res) => {
     return res.status(400).json({ error: "Choose whether to pay the £5 deposit or the full £49" });
   }
 
-  const appointmentId = `${selectedClinic}_${date}_${time.replace(/[^0-9apm]/gi, "")}`;
+  const appointmentId = admin.firestore().collection("appointments").doc().id;
   const appointmentRef = admin.firestore().collection("appointments").doc(appointmentId);
   const expiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + 31 * 60 * 1000);
   const appointmentData = {
@@ -2535,7 +2585,7 @@ app.post(["/api/book-appointment", "/api/taxi-book-appointment", "/api/hgv-book-
       status: "confirmed"
     };
     
-    const appointmentId = `${selectedClinic}_${date}_${time.replace(/[^0-9apm]/gi, "")}`;
+    const appointmentId = admin.firestore().collection("appointments").doc().id;
     const appointmentRef = db.collection("appointments").doc(appointmentId);
     try {
       await db.runTransaction(async transaction => {
@@ -2599,6 +2649,9 @@ const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`✅ Server running on http://localhost:${port}`);
   setTimeout(() => backfillUpcomingCalendarEvents(), 5000);
+  const retryCancellations = () => retryCancelledCalendarEvents().catch(error => console.error("Calendar cancellation retry failed:", error.message));
+  setTimeout(retryCancellations, 6000);
+  setInterval(retryCancellations, 60000).unref();
   if (whatsappConfigured()) {
     setTimeout(() => processAppointmentReminders().catch(error => console.error("Initial appointment reminder task failed:", error)), 10000);
     setInterval(() => processAppointmentReminders().catch(error => console.error("Appointment reminder task failed:", error)), 60000).unref();

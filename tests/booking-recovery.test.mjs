@@ -19,7 +19,7 @@ function emailHarness(failRecipient) {
     recordsRequirementHtml: () => '', appointmentChecklistHtml: () => '', recordsRequestHtml: () => ''
   });
   vm.runInContext(emailCode, context);
-  return { calls, stored, send: data => context.sendAppointmentEmails(data, { update: async values => Object.assign(stored, values) }) };
+  return { calls, stored, send: data => context.deliverAppointmentEmails(data, { update: async values => Object.assign(stored, values) }) };
 }
 test('admin is attempted even if customer email fails', async () => {
   const h = emailHarness(appointment.email);
@@ -48,6 +48,7 @@ test('unpaid holds expire without releasing confirmed bookings', () => {
   assert.equal(context.appointmentBlocksSlot({ status: 'payment_pending', expiresAt: { toMillis: () => Date.now() - 1 } }), false);
   assert.equal(context.appointmentBlocksSlot({ status: 'payment_pending', expiresAt: { toMillis: () => Date.now() + 60000 } }), true);
   assert.equal(context.appointmentBlocksSlot({ status: 'confirmed' }), true);
+  assert.equal(context.appointmentBlocksSlot({ status: 'cancelled' }), false);
 });
 
 test('Leicester has ten-minute Monday starts through 11:50am', () => {
