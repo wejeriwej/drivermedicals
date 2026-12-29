@@ -84,3 +84,16 @@ test('admin UI script is syntactically valid',()=>{
  const html=readFileSync(new URL('../public/manage-appointments/index.html',import.meta.url),'utf8');
  new vm.Script(html.split('<script type="module">')[1].split('</script>')[0]);
 });
+
+test('same-origin dashboard POSTs pass CORS, while unknown origins remain rejected',()=>{
+ let options;
+ const normalized=source.replaceAll('\r\n','\n');
+ const end=normalized.indexOf('credentials: true\n}));')+'credentials: true\n}));'.length;
+ const context=vm.createContext({app:{use(){}},cors:value=>{options=value;return ()=>{}}});
+ vm.runInContext(normalized.slice(normalized.indexOf('const allowedOrigins = ['),end),context);
+ let result;
+ options.origin('https://motor-medicals-api.onrender.com',(error,allowed)=>result={error,allowed});
+ assert.equal(result.error,null);assert.equal(result.allowed,true);
+ options.origin('https://untrusted.example',(error,allowed)=>result={error,allowed});
+ assert.match(result.error.message,/Not allowed by CORS/);assert.equal(result.allowed,undefined);
+});

@@ -13,7 +13,7 @@ $('#date').value=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'
 async function api(path,method='GET'){
  const response=await fetch(path,{method,headers:{'x-clinic-admin-password':password},cache:'no-store'});
  const data=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(data.error||'Request failed. Reload before retrying.');
+ if(!response.ok)throw new Error(data.error||`Request failed (HTTP ${response.status}). Reload before retrying.`);
  return data;
 }
 function text(tag,value,parent){const node=document.createElement(tag);node.textContent=value;parent.append(node);return node}
