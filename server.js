@@ -1,4 +1,5 @@
 import express from "express";
+import { appointmentRescheduler } from "./appointment-rescheduling.js";
 import { appointmentCoordinator } from "./appointment-cancellation.js";
 import fetch from "node-fetch";
 import cors from "cors";
@@ -1524,11 +1525,10 @@ function timeSlotMinutes(time) {
   return hour * 60 + Number(match[2]);
 }
 
-function slotOverlapsAppointment(time, appointment, selectedClinic) {
+function slotOverlapsAppointment(time, appointment, selectedClinic, requestedDuration = selectedClinic === "leicester" ? 10 : 30) {
   const requestedStart = timeSlotMinutes(time);
   const existingStart = timeSlotMinutes(appointment.time);
   if (!Number.isFinite(requestedStart) || !Number.isFinite(existingStart)) return false;
-  const requestedDuration = selectedClinic === "leicester" ? 10 : 30;
   // Leicester appointments made before the change occupied 20 minutes.
   const existingDuration = Number(appointment.durationMinutes) || (selectedClinic === "leicester" ? 20 : 30);
   return requestedStart < existingStart + existingDuration && existingStart < requestedStart + requestedDuration;
@@ -1587,7 +1587,8 @@ app.get("/api/admin/appointments", requireClinicAvailabilityAdmin, async (req, r
       return { id: doc.id, firstName: a.firstName, lastName: a.lastName, email: a.email,
         medicalType: a.medicalType, date: a.date, time: a.time, status: a.status,
         clinic: clinicId(a.clinicId || a.clinic), source: a.bookingSource || "prodrivermedicals.com",
-        calendarCancellationStatus: a.calendarCancellationStatus || null };
+        calendarCancellationStatus: a.calendarCancellationStatus || null,
+        calendarRescheduleStatus: a.calendarRescheduleStatus || null, scheduleVersion: a.scheduleVersion || 0 };
     }).filter(a => a.clinic === clinicId(req.query.clinic))
       .sort((a, b) => timeSlotMinutes(a.time) - timeSlotMinutes(b.time));
     res.json({ appointments });
@@ -1603,10 +1604,45 @@ app.post("/api/admin/appointments/:id/cancel", requireClinicAvailabilityAdmin, a
   } catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : "Unable to cancel appointment. Reload before retrying." }); }
 });
 
+app.get("/api/admin/appointments/:id/reschedule-slots", requireClinicAvailabilityAdmin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!/^[a-zA-Z0-9_-]{1,150}$/.test(req.params.id) || !isDateKey(req.query.date)) return res.status(400).json({ error: "Choose a valid date" });
+  try {
+    const db = admin.firestore();
+    const snapshot = await db.collection("appointments").doc(req.params.id).get();
+    if (!snapshot.exists || snapshot.data().status !== "confirmed") return res.status(404).json({ error: "Confirmed appointment not found" });
+    const a = snapshot.data(), clinic = clinicId(a.clinicId || a.clinic), date = req.query.date;
+    const availability = await getClinicAvailabilityConfig();
+    const target = await db.collection("appointments").where("date", "==", date).get();
+    const duration = Number(a.durationMinutes) || (clinic === "leicester" ? 20 : 30);
+    const slots = defaultSlotsForClinic(date, clinic).filter(time => isBookableAppointment(date, time, availability, clinic)
+      && !target.docs.some(doc => doc.id !== snapshot.id && clinicId(doc.data().clinicId || doc.data().clinic) === clinic && appointmentBlocksSlot(doc.data()) && slotOverlapsAppointment(time, doc.data(), clinic, duration)));
+    res.json({ slots });
+  } catch (error) { res.status(500).json({ error: "Unable to load rescheduling times" }); }
+});
+
+app.post("/api/admin/appointments/:id/reschedule", requireClinicAvailabilityAdmin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const { date, time, expectedVersion } = req.body || {};
+  if (!/^[a-zA-Z0-9_-]{1,150}$/.test(req.params.id) || !isDateKey(date) || !/^\d{1,2}:\d{2}(am|pm)$/.test(String(time)) || !Number.isInteger(expectedVersion) || expectedVersion < 0) {
+    return res.status(400).json({ error: "Choose a valid date and appointment time" });
+  }
+  try {
+    const ref = admin.firestore().collection("appointments").doc(req.params.id);
+    const result = await rescheduleAppointment(ref, { date, time, expectedVersion });
+    const calendarUpdated = await syncAppointmentCalendarEvent(null, ref);
+    res.json({ ...result, rescheduled: true, calendarUpdated });
+  } catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : "Unable to reschedule. Reload appointments to check the current time before retrying." }); }
+});
+
 async function retryCancelledCalendarEvents() {
   const snapshot = await admin.firestore().collection("appointments").where("status", "==", "cancelled").get();
   for (const document of snapshot.docs) {
     if (document.data().calendarCancellationStatus !== "removed") await cancellations.removeCalendar(document.ref);
+  }
+  const pending = await admin.firestore().collection("appointments").where("calendarRescheduleStatus", "==", "pending").get();
+  for (const document of pending.docs) {
+    if (document.data().status === "confirmed") await syncAppointmentCalendarEvent(null, document.ref);
   }
 }
 
@@ -1812,8 +1848,45 @@ const cancellations = appointmentCoordinator({
   calendarAuth: bookingCalendarAuth, calendarId: bookingCalendarId, eventIdFor: calendarEventId
 });
 
+const rescheduleAppointment = appointmentRescheduler({
+  db: admin.firestore(), fields: admin.firestore.FieldValue,
+  availabilityRef: admin.firestore().collection(CLINIC_AVAILABILITY_CONFIG).doc(CLINIC_AVAILABILITY_DOC),
+  normaliseAvailability: normaliseAvailabilityConfig, clinicId, isBookable: isBookableAppointment,
+  blocksSlot: appointmentBlocksSlot, overlaps: slotOverlapsAppointment
+});
+
 async function syncAppointmentCalendarEvent(appointment, appointmentRef) {
-  return cancellations.effect(appointmentRef, current => createAppointmentCalendarEvent(current, appointmentRef));
+  return cancellations.effect(appointmentRef, current => current.calendarRescheduleStatus === "pending"
+    ? updateRescheduledCalendarEvent(current, appointmentRef)
+    : createAppointmentCalendarEvent(current, appointmentRef));
+}
+
+async function updateRescheduledCalendarEvent(appointment, appointmentRef) {
+  try {
+    if (!bookingCalendarAuth) throw new Error("Calendar integration is not configured");
+    const duration = Number(appointment.durationMinutes) || (clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? 20 : 30);
+    let eventId = appointment.googleCalendarEventId || calendarEventId(appointmentRef);
+    try {
+      await bookingCalendarAuth.request({
+        url: "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(bookingCalendarId) + "/events/" + encodeURIComponent(eventId),
+        method: "PATCH", params: { sendUpdates: "none" },
+        data: {
+          start: { dateTime: calendarDateTime(appointment.date, appointment.time), timeZone: "Europe/London" },
+          end: { dateTime: calendarDateTime(appointment.date, appointment.time, duration), timeZone: "Europe/London" }
+        }
+      });
+    } catch (error) {
+      if (Number(error.response?.status || error.code) !== 404) throw error;
+      if (!await createAppointmentCalendarEvent({ ...appointment, googleCalendarEventId: null }, appointmentRef)) throw new Error("Unable to recreate missing calendar event");
+      eventId = calendarEventId(appointmentRef);
+    }
+    await appointmentRef.update({ calendarRescheduleStatus: "updated", googleCalendarEventId: eventId,
+      googleCalendarSyncedAt: admin.firestore.FieldValue.serverTimestamp(), calendarRescheduleError: admin.firestore.FieldValue.delete() });
+    return true;
+  } catch (error) {
+    await appointmentRef.update({ calendarRescheduleStatus: "pending", calendarRescheduleError: String(error.message).slice(0, 300) });
+    return false;
+  }
 }
 
 async function createAppointmentCalendarEvent(appointment, appointmentRef) {
@@ -1993,7 +2066,7 @@ function quietHoursAdjusted(instant) {
 
 function appointmentReminderSchedule(appointment) {
   const appointmentAt = londonLocalInstant(appointment.date, appointment.time);
-  const createdAt = appointmentCreatedAt(appointment);
+  const createdAt = appointmentCreatedAt({ createdAt: appointment.reminderBasisAt || appointment.createdAt });
   const bookedWithin36Hours = createdAt
     ? appointmentAt.getTime() - createdAt.getTime() < 36 * 60 * 60 * 1000
     : false;
@@ -2083,12 +2156,13 @@ async function sendWhatsappBookingConfirmation(appointment, appointmentRef) {
   }
 }
 
-async function claimWhatsappReminder(appointmentRef, reminderKey, now) {
+async function claimWhatsappReminder(appointmentRef, reminderKey, now, expectedVersion = null) {
   return admin.firestore().runTransaction(async transaction => {
     const snapshot = await transaction.get(appointmentRef);
     if (!snapshot.exists) return null;
     const current = snapshot.data();
     if (current.status !== "confirmed" || current.whatsappReminderConsent !== true) return null;
+    if (expectedVersion !== null && (current.scheduleVersion || 0) !== expectedVersion) return null;
     const state = current.whatsappReminders?.[reminderKey];
     if (state?.status === "sent") return null;
     const claimedAt = state?.claimedAt?.toMillis?.() || 0;
@@ -2104,6 +2178,7 @@ async function claimWhatsappReminder(appointmentRef, reminderKey, now) {
 
 async function processAppointmentReminders(now = new Date()) {
   if (!whatsappConfigured()) return { configured: false, sent: 0, failed: 0 };
+  if (quietHoursAdjusted(now).getTime() !== now.getTime()) return { configured: true, sent: 0, failed: 0 };
   const snapshot = await admin.firestore().collection("appointments").get();
   let sent = 0;
   let failed = 0;
@@ -2114,7 +2189,7 @@ async function processAppointmentReminders(now = new Date()) {
     try { schedule = appointmentReminderSchedule(appointment); } catch (_) { continue; }
     for (const [reminderKey, reminder] of Object.entries({ reminder: schedule.reminder })) {
       if (now < reminder.at || now >= reminder.expiresAt) continue;
-      const claimed = await claimWhatsappReminder(document.ref, reminderKey, now);
+      const claimed = await claimWhatsappReminder(document.ref, reminderKey, now, appointment.scheduleVersion || 0);
       if (!claimed) continue;
       try {
         const messageId = await cancellations.effect(document.ref, current => sendWhatsappAppointmentMessage(current, "reminder", reminder.timing));

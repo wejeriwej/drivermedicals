@@ -6,12 +6,13 @@
 <section id="login"><form id="login-form"><label>Clinic dashboard password<input type="password" id="password" autocomplete="current-password" required></label><p class="note">Use the same password as the clinic availability dashboard.</p><button>Open appointments</button></form></section>
 <section id="dashboard" hidden><div class="controls"><label>Clinic<select id="clinic"><option value="greenwich">London — Greenwich</option><option value="leicester">Leicester</option></select></label><label>Appointment date<input type="date" id="date" required></label><button id="refresh">Load appointments</button><button class="secondary" id="logout">Sign out</button></div><p class="note">Cancelling frees the time across all three websites, removes the calendar event and stops reminders. No customer email or WhatsApp is sent. Payments are not automatically refunded.</p><div id="bookings"></div></section><p id="message" role="status" aria-live="polite"></p>
 <dialog id="confirm"><h2>Cancel this appointment?</h2><p id="selected"></p><p>The time will become available again. The customer will receive no cancellation message.</p><div class="actions"><button class="secondary" id="keep">Keep appointment</button><button class="danger" id="cancel">Cancel appointment</button></div></dialog>
+<dialog id="reschedule-dialog"><h2>Reschedule appointment</h2><p id="reschedule-selected"></p><form id="reschedule-form"><label>New date<input type="date" id="new-date" required></label><label>New time<select id="new-time" required disabled><option value="">Choose a date first</option></select></label><p id="reschedule-message" role="status"></p><p class="note">The old slot is released and the new time is reserved across all three sites. The calendar and future WhatsApp reminders will follow the new time. No immediate email or WhatsApp confirmation is sent.</p><div class="actions"><button type="button" class="secondary" id="reschedule-close">Keep current time</button><button id="reschedule-save" disabled>Save new appointment time</button></div></form></dialog>
 <script type="module">
 let password='', chosen=null;
 const $=s=>document.querySelector(s), message=$('#message');
 $('#date').value=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'});
-async function api(path,method='GET'){
- const response=await fetch(path,{method,headers:{'x-clinic-admin-password':password},cache:'no-store'});
+async function api(path,method='GET',body){
+ const response=await fetch(path,{method,headers:{'x-clinic-admin-password':password,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store'});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error(data.error||`Request failed (HTTP ${response.status}). Reload before retrying.`);
  return data;
@@ -31,6 +32,10 @@ async function load(){
     const button=text('button',a.status==='cancelled'?'Retry calendar update':'Cancel appointment',card);button.type='button';button.className='danger';
     button.onclick=()=>{chosen=a;$('#selected').textContent=`${a.firstName||''} ${a.lastName||''} — ${a.date} at ${a.time} (${a.email||''})`;$('#confirm').showModal()};
    }
+   if(a.status==='confirmed'){
+    const move=text('button','Reschedule appointment',card);move.type='button';move.style.marginLeft='10px';move.onclick=()=>openReschedule(a);
+    if(a.calendarRescheduleStatus==='pending')text('p','New time saved. Calendar update pending — automatic retries are running.',card);
+   }
    if(a.status==='cancelled')text('p',a.calendarCancellationStatus==='removed'?'Calendar updated.':'Calendar update pending — automatic retries are running.',card);
   }
  }finally{$('#refresh').disabled=false}
@@ -43,4 +48,36 @@ $('#cancel').onclick=async()=>{const appointment=chosen;$('#cancel').disabled=tr
  const result=await api(`/api/admin/appointments/${encodeURIComponent(appointment.id)}/cancel`,'POST');
  $('#confirm').close();await load();message.textContent=result.calendarUpdated?'Cancelled. Slot released, calendar updated and reminders stopped. No customer notification sent.':'Cancelled and slot released. Reminders stopped. Calendar update is pending and will retry automatically. No customer notification sent.';
 }catch(error){$('#confirm').close();message.textContent=error.message}finally{$('#cancel').disabled=false}};
+let moving=null,slotRequest=0;
+function openReschedule(a){
+ moving=a;$('#reschedule-selected').textContent=`${a.firstName||''} ${a.lastName||''} — currently ${a.date} at ${a.time}`;
+ $('#new-date').value=a.date;$('#new-date').min=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'});
+ $('#reschedule-dialog').showModal();loadMoveSlots();
+}
+async function loadMoveSlots(){
+ const request=++slotRequest,a=moving,date=$('#new-date').value;
+ $('#new-time').replaceChildren(new Option('Loading times…',''));$('#new-time').disabled=true;$('#reschedule-save').disabled=true;
+ $('#reschedule-message').textContent='';if(!date)return;
+ try{
+  const {slots}=await api(`/api/admin/appointments/${encodeURIComponent(a.id)}/reschedule-slots?date=${encodeURIComponent(date)}`);
+  if(request!==slotRequest)return;
+  $('#new-time').replaceChildren(new Option(slots.length?'Choose a new time':'No available times on this date',''));
+  for(const time of slots)$('#new-time').append(new Option(time,time));
+  $('#new-time').disabled=!slots.length;
+ }catch(error){if(request===slotRequest)$('#reschedule-message').textContent=error.message}
+}
+$('#new-date').onchange=loadMoveSlots;
+$('#new-time').onchange=()=>$('#reschedule-save').disabled=!$('#new-time').value;
+$('#reschedule-close').onclick=()=>{$('#reschedule-dialog').close();slotRequest++};
+$('#reschedule-form').onsubmit=async e=>{
+ e.preventDefault();const a=moving,date=$('#new-date').value,time=$('#new-time').value;
+ if(!time)return;$('#reschedule-save').disabled=true;$('#reschedule-close').disabled=true;$('#new-date').disabled=true;$('#new-time').disabled=true;
+ $('#reschedule-message').textContent='Saving new time…';
+ try{
+  const result=await api(`/api/admin/appointments/${encodeURIComponent(a.id)}/reschedule`,'POST',{date,time,expectedVersion:a.scheduleVersion||0});
+  $('#reschedule-dialog').close();$('#date').value=date;await load();
+  message.textContent=result.calendarUpdated?'Rescheduled. Old slot released, new slot reserved, calendar updated and WhatsApp reminders recalculated.':'Rescheduled. Slots and WhatsApp reminders updated. Calendar update pending — it will retry automatically.';
+ }catch(error){$('#reschedule-message').textContent=error.message;$('#reschedule-save').disabled=false}
+ finally{$('#reschedule-close').disabled=false;$('#new-date').disabled=false;$('#new-time').disabled=false}
+};
 </script></main></body></html>

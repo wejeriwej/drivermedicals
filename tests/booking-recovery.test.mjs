@@ -148,6 +148,16 @@ test('WhatsApp reminders use London time, the 36-hour rule and quiet hours', () 
     date: '2026-12-10', time: '1:00am', createdAt: new Date('2026-12-08T10:00:00Z')
   });
   assert.equal(lateEvening.reminder.at.toISOString(), '2026-12-09T07:00:00.000Z');
+  const movedShortNotice = context.appointmentReminderSchedule({
+    date: '2026-12-10', time: '9:00am', createdAt: '2026-12-01T10:00:00Z', reminderBasisAt: '2026-12-09T10:00:00Z'
+  });
+  assert.equal(movedShortNotice.reminder.leadTimeHours, 3.5);
+  assert.equal(movedShortNotice.reminder.at.toISOString(), '2026-12-10T07:00:00.000Z');
+  const movedAdvance = context.appointmentReminderSchedule({
+    date: '2027-06-10', time: '10:00am', createdAt: '2026-12-01T10:00:00Z', reminderBasisAt: '2027-06-01T10:00:00Z'
+  });
+  assert.equal(movedAdvance.reminder.leadTimeHours, 24);
+  assert.equal(movedAdvance.reminder.at.toISOString(), '2027-06-09T09:00:00.000Z');
   assert.equal(context.normaliseWhatsappNumber('07501 762 582'), '447501762582');
   assert.equal(context.whatsappTemplateName({ clinic: 'Leicester Clinic', medicalType: 'Taxi / private-hire medical' }), 'appointment_notice_leicester_taxi');
   assert.equal(context.whatsappTemplateName({ clinic: 'London Clinic', medicalType: 'Bus / coach medical' }), 'appointment_notice_london_other');

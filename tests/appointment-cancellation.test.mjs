@@ -78,7 +78,7 @@ test('both admin routes enforce existing dashboard authentication',()=>{
  const registered=[];const guard=()=>{};
  const context=vm.createContext({app:{get:(...args)=>registered.push(args),post:(...args)=>registered.push(args)},requireClinicAvailabilityAdmin:guard});
  vm.runInContext(source.slice(source.indexOf('// Private administration:'),source.indexOf('// Get available dates for the calendar')),context);
- assert.equal(registered.length,2);for(const route of registered)assert.equal(route[1],guard);
+ assert.equal(registered.length,4);for(const route of registered)assert.equal(route[1],guard);
 });
 test('admin UI script is syntactically valid',()=>{
  const html=readFileSync(new URL('../public/manage-appointments/index.html',import.meta.url),'utf8');
