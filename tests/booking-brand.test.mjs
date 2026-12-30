@@ -77,4 +77,17 @@ test('Taxi WhatsApp requests use the UK English templates without changing other
  assert.equal(payload.template.language.code,'en');
 });
 
+test('London replacement uses the approved legacy template only on a definite pending-template rejection',async()=>{
+ const requests=[];let failureCode=132001;
+ const context=vm.createContext({bookingBrand,clinicId:()=> 'greenwich',normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en'},fetch:async(_url,options)=>{const payload=JSON.parse(options.body);requests.push(payload);return payload.template.name.endsWith('_v2')?{ok:false,status:400,json:async()=>({error:{code:failureCode}})}:{ok:true,json:async()=>({messages:[{id:'legacy'}]})}}});
+ vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappBookingConfirmation(')),context);
+ const appointment={...taxi,bookingSource:'prodrivermedicals.com'};
+ assert.equal(await context.sendWhatsappAppointmentMessage(appointment,'reminder','tomorrow'),'legacy');
+ assert.deepEqual(requests.map(x=>x.template.name),['appointment_notice_london_taxi_v2','appointment_notice_london_taxi']);
+ assert.equal(requests[1].template.components[0].parameters[1].text,'Taxi medical');
+ failureCode=131000;requests.length=0;
+ await assert.rejects(context.sendWhatsappAppointmentMessage(appointment,'reminder','tomorrow'),/WhatsApp API returned/);
+ assert.equal(requests.length,1);
+});
+
 

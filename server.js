@@ -2114,7 +2114,7 @@ function whatsappMedicalLabel(appointment) {
   return value || "Driver medical";
 }
 
-async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
+async function sendWhatsappAppointmentMessage(appointment, noticeType, timing, templateOverride = null) {
   const recipient = normaliseWhatsappNumber(appointment.phone);
   const customerName = [appointment.firstName, appointment.lastName].filter(Boolean).join(" ") || "there";
   if (recipient.length < 10 || recipient.length > 15) throw new Error("Customer phone number is invalid for WhatsApp");
@@ -2130,8 +2130,8 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
       to: recipient,
       type: "template",
       template: {
-        name: whatsappTemplateName(appointment),
-        language: { code: bookingBrand(appointment).taxi ? "en_GB" : whatsappTemplateName(appointment) === "appointment_notice_london_taxi_v2" ? "en" : whatsappConfig.language },
+        name: templateOverride || whatsappTemplateName(appointment),
+        language: { code: templateOverride ? whatsappConfig.language : bookingBrand(appointment).taxi ? "en_GB" : whatsappTemplateName(appointment) === "appointment_notice_london_taxi_v2" ? "en" : whatsappConfig.language },
         components: [{
           type: "body",
           parameters: [
@@ -2145,6 +2145,11 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
     })
   });
   const result = await response.json().catch(() => ({}));
+  // A newly submitted replacement is unavailable until Meta approves it.
+  // Only retry a definite template-not-found rejection, never an ambiguous send.
+  if (!response.ok && result.error?.code === 132001 && !templateOverride && whatsappTemplateName(appointment) === "appointment_notice_london_taxi_v2") {
+    return sendWhatsappAppointmentMessage(appointment, noticeType, timing, "appointment_notice_london_taxi");
+  }
   if (!response.ok) throw new Error(`WhatsApp API returned ${response.status}: ${JSON.stringify(result).slice(0, 500)}`);
   return result.messages?.[0]?.id || null;
 }
