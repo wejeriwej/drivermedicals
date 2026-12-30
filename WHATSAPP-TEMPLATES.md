@@ -1,6 +1,6 @@
 # WhatsApp appointment templates
 
-All four templates are Utility templates in English (UK). Each has four body variables:
+These Pro Driver Medicals templates are Utility templates in English (`en`). Each has four body variables:
 
 1. Customer full name
 2. Medical type
@@ -16,7 +16,7 @@ Good afternoon {{1}},
 Your {{2}} appointment with Pro Driver Medicals Ltd is {{3}} at {{4}}.
 
 ⚠️ IMPORTANT – please bring:
-• Your medical records. Download and log in to the NHS App and ensure it is linked to your GP and shows your records.
+• Your medical records. If you don't have a physical copy/link then you can download and log in to the NHS App and ensure it is linked to your GP and make sure it shows your full records.
 • Photo ID
 • Your taxi medical form
 • A list of prescribed medications
@@ -64,14 +64,14 @@ Please use the Confirm receipt button below to show you have read and understood
 Kind regards,
 Pro Driver Medicals Ltd
 
-## appointment_notice_london_taxi
+## appointment_notice_london_taxi_v2
 
 Good afternoon {{1}},
 
 Your {{2}} appointment with Pro Driver Medicals Ltd is {{3}} at {{4}}.
 
 ⚠️ IMPORTANT – please bring:
-• Your medical records. Download and log in to the NHS App and ensure it is linked to your GP and shows your records.
+• Your medical records. If you don't have a physical copy/link then you can download and log in to the NHS App and ensure it is linked to your GP and make sure it shows your full records.
 • Photo ID
 • Your taxi medical form
 • A list of prescribed medications

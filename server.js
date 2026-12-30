@@ -2103,6 +2103,7 @@ function whatsappTemplateName(appointment) {
   const location = clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "leicester" : "london";
   if (bookingBrand(appointment).taxi) return `taxi_driver_medicals_${location}_taxi`;
   const medical = isTaxiMedical(appointment) ? "taxi" : "other";
+  if (location === "london" && medical === "taxi") return "appointment_notice_london_taxi_v2";
   return `appointment_notice_${location}_${medical}`;
 }
 
@@ -2130,7 +2131,7 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing) {
       type: "template",
       template: {
         name: whatsappTemplateName(appointment),
-        language: { code: bookingBrand(appointment).taxi ? "en_GB" : whatsappConfig.language },
+        language: { code: bookingBrand(appointment).taxi ? "en_GB" : whatsappTemplateName(appointment) === "appointment_notice_london_taxi_v2" ? "en" : whatsappConfig.language },
         components: [{
           type: "body",
           parameters: [
