@@ -57,6 +57,8 @@ test('Taxi WhatsApp template routing is separate for both clinics',()=>{
  assert.equal(context.whatsappTemplateName(taxi),'taxi_driver_medicals_london_taxi');
  assert.equal(context.whatsappTemplateName({...taxi,clinicId:'leicester'}),'taxi_driver_medicals_leicester_taxi');
  assert.equal(context.whatsappMedicalLabel(taxi),'Taxi medical');
+ assert.equal(context.whatsappMedicalLabel({...taxi,bookingSource:undefined}),'Taxi medical');
+ assert.equal(context.whatsappMedicalLabel({...taxi,bookingSource:'prodrivermedicals.com',medicalType:'PCO medical'}),'Taxi medical');
  assert.equal(context.whatsappTemplateName({...taxi,bookingSource:undefined}),'appointment_notice_london_taxi');
 });
 test('Taxi template bodies contain only Taxi branding',()=>{

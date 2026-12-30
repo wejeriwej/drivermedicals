@@ -2108,7 +2108,7 @@ function whatsappTemplateName(appointment) {
 
 function whatsappMedicalLabel(appointment) {
   if (bookingBrand(appointment).taxi) return "Taxi medical";
-  if (isTaxiMedical(appointment)) return "Taxi and HGV medical";
+  if (isTaxiMedical(appointment)) return "Taxi medical";
   const value = String(appointment.medicalType || "Driver medical").replace(/\s*\/\s*/g, "/").trim();
   return value || "Driver medical";
 }
