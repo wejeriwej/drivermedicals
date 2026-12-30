@@ -45,7 +45,7 @@ Your {{2}} appointment with Pro Driver Medicals Ltd is {{3}} at {{4}}.
 
 ⚠️ IMPORTANT – please bring:
 • Photo ID
-• The medical form required for your appointment
+• The D4 medical form required for your appointment _(Please fill in the grey section on the left hand side with your details and GP practice, and please fill in the grey box at the bottom of each page with your full name and date of birth all in black ink and in capitals letters)._
 • A list of prescribed medications
 
 📍 12 Castle View
@@ -59,10 +59,10 @@ On arrival call the doctor: +44 7501 762582.
 
 If you may be late or have difficulties, contact the doctor as soon as possible so alternative arrangements can be considered where possible.
 
-Please use the Confirm receipt button below to show you have read and understood this message.
+Confirm receipt below.
 
 Kind regards,
-Pro Driver Medicals Ltd
+_Pro Driver Medicals Ltd_
 
 ## appointment_notice_london_taxi_v2
 
@@ -99,7 +99,7 @@ Your {{2}} appointment with Pro Driver Medicals Ltd is {{3}} at {{4}}.
 
 ⚠️ IMPORTANT – please bring:
 • Photo ID
-• The medical form required for your appointment
+• The D4 medical form required for your appointment _(Please fill in the grey section on the left hand side with your details and GP practice, and please fill in the grey box at the bottom of each page with your full name and date of birth all in black ink and in capitals letters)._
 • A list of prescribed medications
 
 📍 5 Peyton Place
@@ -115,4 +115,4 @@ If you may be late or have difficulties, contact the doctor as soon as possible 
 Please use the Confirm receipt button below to show you have read and understood this message.
 
 Kind regards,
-Pro Driver Medicals Ltd
+_Pro Driver Medicals Ltd_
