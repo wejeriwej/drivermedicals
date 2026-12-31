@@ -2101,6 +2101,7 @@ function isTaxiMedical(appointment) {
 
 function whatsappTemplateName(appointment) {
   const location = clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "leicester" : "london";
+  if (bookingBrand(appointment).hgv) return `hgv_driver_medicals_${location}_other`;
   if (bookingBrand(appointment).taxi) return `taxi_driver_medicals_${location}_taxi_v2`;
   const medical = isTaxiMedical(appointment) ? "taxi" : "other";
   if (location === "london" && medical === "taxi") return "appointment_notice_london_taxi_v3";
@@ -2128,6 +2129,7 @@ function whatsappTemplateFallback(name) {
 }
 
 function whatsappTemplateLanguage(name) {
+  if (/^hgv_driver_medicals_(london|leicester)_other$/.test(name)) return "en";
   if (/^taxi_driver_medicals_(london|leicester)_taxi$/.test(name)) return "en_GB";
   if (/_v[23]$/.test(name)) return "en";
   return whatsappConfig.language;
@@ -2326,12 +2328,12 @@ async function deliverAppointmentEmails(appointment, appointmentRef) {
           && recipient.toLowerCase() === "admin.prodrivermedicals@gmail.com";
         await sendBookingEmail({
           to: recipient,
-          senderName: brand.taxi ? brand.name : isLeicesterAdmin ? "PDM Leicester" : brand.name,
+          senderName: brand.taxi || brand.hgv ? brand.name : isLeicesterAdmin ? "PDM Leicester" : brand.name,
           senderEmail, replyTo: senderEmail,
           subject: genericSubject,
           html: bookingEmailHtml({
             brandName: brand.name,
-            title: !brand.taxi && isLeicesterAdmin
+            title: !brand.taxi && !brand.hgv && isLeicesterAdmin
               ? "PDM Leicester"
               : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
             preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,

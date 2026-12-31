@@ -9,13 +9,13 @@ const taxi={bookingSource:'taxidrivermedicals.com',firstName:'Test',lastName:'Cu
 test('brand selection uses the booking website, not medical type',()=>{
  assert.equal(bookingBrand(taxi).name,'Taxi Driver Medicals');assert.equal(bookingBrand(taxi).email,'info@taxidrivermedicals.com');
  assert.equal(bookingBrand({...taxi,bookingSource:undefined}).name,'Pro Driver Medicals');
- assert.equal(bookingBrand({...taxi,bookingSource:'hgvdrivermedicals.com'}).name,'Pro Driver Medicals');
+ assert.equal(bookingBrand({...taxi,bookingSource:'hgvdrivermedicals.com'}).name,'HGV Driver Medicals');
  assert.equal(bookingBrand({...taxi,bookingSource:'taxidrivermedicals.com.evil.example'}).taxi,false);
 });
-function emailContext(){const sent=[];const updates=[];
- const context=vm.createContext({clinicId:()=>"greenwich",bookingBrand,bookingSenderEmail:'admin@prodrivermedicals.com',console,
+function emailContext(clinicIdValue="greenwich"){const sent=[];const updates=[];
+ const context=vm.createContext({clinicId:()=>clinicIdValue,bookingBrand,bookingSenderEmail:'admin@prodrivermedicals.com',console,
  admin:{firestore:{FieldValue:{arrayUnion:x=>[x]}}},
- clinicDetails:()=>({id:'greenwich',address:'5 Peyton Place, Greenwich, London, SE10 8RS'}),
+ clinicDetails:()=>({id:clinicIdValue,address:'5 Peyton Place, Greenwich, London, SE10 8RS'}),
  displayAppointmentDate:date=>date,bookingAdminEmailsForClinic:()=>['admin.prodrivermedicals@gmail.com'],
  sendBookingEmail:async data=>sent.push(data)});
  vm.runInContext(source.slice(source.indexOf('function escapeHtml('),source.indexOf('const bookingCalendarId')),context);
@@ -30,7 +30,7 @@ test('Taxi customer and admin confirmations use Taxi sender and brand throughout
  assert.match(h.sent[0].html,/95\.00/);
 });
 test('other sites retain existing branding and sender',async()=>{
- const h=emailContext();await h.send({...taxi,bookingSource:'hgvdrivermedicals.com'});
+ const h=emailContext();await h.send({...taxi,bookingSource:'prodrivermedicals.com'});
  assert.equal(h.sent[0].senderName,'Pro Driver Medicals');assert.equal(h.sent[0].senderEmail,'admin@prodrivermedicals.com');assert.match(h.sent[0].html,/Pro Driver Medicals/);
 });
 
@@ -131,4 +131,37 @@ test('revised routing covers both taxi clinics and Greenwich D4 without changing
  assert.equal(c.whatsappTemplateName({...taxi,bookingSource:undefined,clinicId:'leicester'}),'appointment_notice_leicester_taxi_v2');
  assert.equal(c.whatsappTemplateName({...taxi,bookingSource:undefined,medicalType:'Bus / Coach',clinicId:'greenwich'}),'appointment_notice_london_other_v2');
  assert.equal(c.whatsappTemplateName({...taxi,bookingSource:undefined,medicalType:'HGV / LGV',clinicId:'leicester'}),'appointment_notice_leicester_other');
+});
+
+test('HGV website emails use HGV branding for customers and clinic admin copies',async()=>{
+ for (const clinic of ['greenwich','leicester']) {
+  const h=emailContext(clinic);await h.send({...taxi,bookingSource:'hgvdrivermedicals.com',medicalType:'HGV / LGV Medical',council:''});
+  assert.ok(h.sent.length>1);
+  assert.equal(h.sent[0].subject,'Your HGV Driver Medicals Appointment Confirmation');
+  for (const email of h.sent) {
+   assert.equal(email.senderName,'HGV Driver Medicals');
+   assert.match(email.html,/HGV Driver Medicals/);
+   assert.doesNotMatch(email.html,/Pro Driver Medicals|PDM Leicester|taxidrivermedicals|RECORDS REQUIRED/);
+  }
+ }
+});
+test('HGV source matching accepts only the intended domain variants',()=>{
+ for (const bookingSource of ['hgvdrivermedicals.com','www.hgvdrivermedicals.com','https://hgvdrivermedicals.com/','https://www.hgvdrivermedicals.com']) assert.equal(bookingBrand({bookingSource}).hgv,true);
+ for (const bookingSource of ['hgvdrivermedicals.com.evil.example','https://evil.example/hgvdrivermedicals.com','prodrivermedicals.com','taxidrivermedicals.com']) assert.notEqual(bookingBrand({bookingSource}).hgv,true);
+});
+test('HGV WhatsApp uses its own English templates for both clinics and never falls back to Pro branding',async()=>{
+ const requests=[];let missing=false;
+ const c=vm.createContext({bookingBrand,clinicId:x=>x,normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en_GB'},fetch:async(_url,options)=>{requests.push(JSON.parse(options.body));return missing?{ok:false,status:400,json:async()=>({error:{code:132001}})}:{ok:true,json:async()=>({messages:[{id:'accepted'}]})}}});
+ vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappBookingConfirmation(')),c);
+ for(const clinicId of ['greenwich','leicester']) {
+  const a={...taxi,bookingSource:'hgvdrivermedicals.com',medicalType:'Bus / Coach Medical',clinicId};
+  await c.sendWhatsappAppointmentMessage(a,'confirmation',null);
+  const p=requests.at(-1);
+  assert.equal(p.template.name,'hgv_driver_medicals_'+(clinicId==='leicester'?'leicester':'london')+'_other');
+  assert.equal(p.template.language.code,'en');
+  assert.equal(p.template.components[0].parameters[1].text,'Bus/Coach Medical');
+ }
+ requests.length=0;missing=true;
+ await assert.rejects(c.sendWhatsappAppointmentMessage({...taxi,bookingSource:'hgvdrivermedicals.com'},'reminder','tomorrow'),/WhatsApp API returned/);
+ assert.equal(requests.length,1);
 });
