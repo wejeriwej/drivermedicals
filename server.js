@@ -44,7 +44,9 @@ async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Me
     ? process.env.TAXI_BREVO_API_KEY || process.env.BREVO_API_KEY
     : senderEmail === "info@hgvdrivermedicals.com"
       ? process.env.HGV_BREVO_API_KEY || process.env.TAXI_BREVO_API_KEY || process.env.BREVO_API_KEY
-      : process.env.BREVO_API_KEY;
+      : senderEmail === "admin@prodrivermedicals.com"
+        ? process.env.PRO_BREVO_API_KEY || process.env.BREVO_API_KEY
+        : process.env.BREVO_API_KEY;
 
   // Render cannot reliably establish Gmail SMTP connections. Prefer Brevo's
   // HTTPS API whenever it is configured, then retain Gmail as a fallback.
@@ -73,7 +75,7 @@ async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Me
     return response.json();
   }
 
-  if (["info@taxidrivermedicals.com", "info@hgvdrivermedicals.com"].includes(senderEmail)) throw new Error("This booking brand requires the verified sender in the HTTPS email provider");
+  if (["info@taxidrivermedicals.com", "info@hgvdrivermedicals.com", "admin@prodrivermedicals.com"].includes(senderEmail)) throw new Error("This booking brand requires the verified sender in the HTTPS email provider");
   if (bookingEmailTransport) {
     return bookingEmailTransport.sendMail({
       to: recipients,

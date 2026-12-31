@@ -10,5 +10,5 @@ export function bookingBrand(appointment = {}) {
   return taxi ? {
     taxi: true, name: 'Taxi Driver Medicals', email: 'info@taxidrivermedicals.com',
     domain: 'taxidrivermedicals.com', calendarLabel: 'Taxi Medicals', calendarColorId: '6', medicalLabel: 'taxi medical'
-  } : { taxi: false, name: 'Pro Driver Medicals', email: null, domain: 'prodrivermedicals.com', calendarLabel: 'Driver medical', calendarColorId: '10', medicalLabel: 'driver medical' };
+  } : { taxi: false, name: 'Pro Driver Medicals', email: 'admin@prodrivermedicals.com', domain: 'prodrivermedicals.com', calendarLabel: 'Driver medical', calendarColorId: '10', medicalLabel: 'driver medical' };
 }

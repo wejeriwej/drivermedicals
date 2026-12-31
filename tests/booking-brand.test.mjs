@@ -175,3 +175,13 @@ test('HGV mail uses its verified From and Reply-To in the authenticated Brevo ac
  assert.deepEqual(payload.sender,{name:'HGV Driver Medicals',email:'info@hgvdrivermedicals.com'});
  assert.equal(payload.replyTo.email,'info@hgvdrivermedicals.com');
 });
+
+test('Pro confirmations use admin at the Pro domain through the authenticated Brevo account',async()=>{
+ const h=emailContext();await h.send({...taxi,bookingSource:'prodrivermedicals.com'});
+ for(const message of h.sent){assert.equal(message.senderEmail,'admin@prodrivermedicals.com');assert.equal(message.replyTo,'admin@prodrivermedicals.com');}
+ let payload,headers;
+ const c=vm.createContext({process:{env:{TAXI_BREVO_API_KEY:'taxi-account',BREVO_API_KEY:'verified-pro-account'}},bookingSenderEmail:'admin.prodrivermedicals@gmail.com',bookingEmailTransport:null,fetch:async(_url,options)=>{payload=JSON.parse(options.body);headers=options.headers;return {ok:true,json:async()=>({messageId:'test'})}}});
+ vm.runInContext(source.slice(source.indexOf('async function sendBookingEmail('),source.indexOf('const app = express')),c);
+ await c.sendBookingEmail(h.sent[0]);
+ assert.equal(headers['api-key'],'verified-pro-account');assert.equal(payload.sender.email,'admin@prodrivermedicals.com');assert.equal(payload.replyTo.email,'admin@prodrivermedicals.com');
+});
