@@ -2101,9 +2101,10 @@ function isTaxiMedical(appointment) {
 
 function whatsappTemplateName(appointment) {
   const location = clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "leicester" : "london";
-  if (bookingBrand(appointment).taxi) return `taxi_driver_medicals_${location}_taxi`;
+  if (bookingBrand(appointment).taxi) return `taxi_driver_medicals_${location}_taxi_v2`;
   const medical = isTaxiMedical(appointment) ? "taxi" : "other";
-  if (location === "london" && medical === "taxi") return "appointment_notice_london_taxi_v2";
+  if (location === "london" && medical === "taxi") return "appointment_notice_london_taxi_v3";
+  if (medical === "taxi" || location === "london") return `appointment_notice_${location}_${medical}_v2`;
   return `appointment_notice_${location}_${medical}`;
 }
 
@@ -2114,7 +2115,26 @@ function whatsappMedicalLabel(appointment) {
   return value || "Driver medical";
 }
 
+function whatsappTemplateFallback(name) {
+  const predecessors = {
+    appointment_notice_london_taxi_v3: "appointment_notice_london_taxi_v2",
+    appointment_notice_london_taxi_v2: "appointment_notice_london_taxi",
+    appointment_notice_leicester_taxi_v2: "appointment_notice_leicester_taxi",
+    appointment_notice_london_other_v2: "appointment_notice_london_other",
+    taxi_driver_medicals_london_taxi_v2: "taxi_driver_medicals_london_taxi",
+    taxi_driver_medicals_leicester_taxi_v2: "taxi_driver_medicals_leicester_taxi"
+  };
+  return predecessors[name] || null;
+}
+
+function whatsappTemplateLanguage(name) {
+  if (/^taxi_driver_medicals_(london|leicester)_taxi$/.test(name)) return "en_GB";
+  if (/_v[23]$/.test(name)) return "en";
+  return whatsappConfig.language;
+}
+
 async function sendWhatsappAppointmentMessage(appointment, noticeType, timing, templateOverride = null) {
+  const templateName = templateOverride || whatsappTemplateName(appointment);
   const recipient = normaliseWhatsappNumber(appointment.phone);
   const customerName = [appointment.firstName, appointment.lastName].filter(Boolean).join(" ") || "there";
   if (recipient.length < 10 || recipient.length > 15) throw new Error("Customer phone number is invalid for WhatsApp");
@@ -2130,8 +2150,8 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing, t
       to: recipient,
       type: "template",
       template: {
-        name: templateOverride || whatsappTemplateName(appointment),
-        language: { code: templateOverride ? whatsappConfig.language : bookingBrand(appointment).taxi ? "en_GB" : whatsappTemplateName(appointment) === "appointment_notice_london_taxi_v2" ? "en" : whatsappConfig.language },
+        name: templateName,
+        language: { code: whatsappTemplateLanguage(templateName) },
         components: [{
           type: "body",
           parameters: [
@@ -2147,8 +2167,9 @@ async function sendWhatsappAppointmentMessage(appointment, noticeType, timing, t
   const result = await response.json().catch(() => ({}));
   // A newly submitted replacement is unavailable until Meta approves it.
   // Only retry a definite template-not-found rejection, never an ambiguous send.
-  if (!response.ok && result.error?.code === 132001 && !templateOverride && whatsappTemplateName(appointment) === "appointment_notice_london_taxi_v2") {
-    return sendWhatsappAppointmentMessage(appointment, noticeType, timing, "appointment_notice_london_taxi");
+  const fallback = whatsappTemplateFallback(templateName);
+  if (!response.ok && result.error?.code === 132001 && fallback) {
+    return sendWhatsappAppointmentMessage(appointment, noticeType, timing, fallback);
   }
   if (!response.ok) throw new Error(`WhatsApp API returned ${response.status}: ${JSON.stringify(result).slice(0, 500)}`);
   return result.messages?.[0]?.id || null;

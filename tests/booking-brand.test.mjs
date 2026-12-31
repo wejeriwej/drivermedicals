@@ -54,24 +54,24 @@ test('Taxi calendar creation uses Taxi Medical while sharing the same calendar',
 test('Taxi WhatsApp template routing is separate for both clinics',()=>{
  const context=vm.createContext({bookingBrand,clinicId:x=>String(x).toLowerCase().includes('leicester')?'leicester':'greenwich'});
  vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappAppointmentMessage(')),context);
- assert.equal(context.whatsappTemplateName(taxi),'taxi_driver_medicals_london_taxi');
- assert.equal(context.whatsappTemplateName({...taxi,clinicId:'leicester'}),'taxi_driver_medicals_leicester_taxi');
+ assert.equal(context.whatsappTemplateName(taxi),'taxi_driver_medicals_london_taxi_v2');
+ assert.equal(context.whatsappTemplateName({...taxi,clinicId:'leicester'}),'taxi_driver_medicals_leicester_taxi_v2');
  assert.equal(context.whatsappMedicalLabel(taxi),'Taxi medical');
  assert.equal(context.whatsappMedicalLabel({...taxi,bookingSource:undefined}),'Taxi medical');
  assert.equal(context.whatsappMedicalLabel({...taxi,bookingSource:'prodrivermedicals.com',medicalType:'PCO medical'}),'Taxi medical');
- assert.equal(context.whatsappTemplateName({...taxi,bookingSource:undefined}),'appointment_notice_london_taxi_v2');
+ assert.equal(context.whatsappTemplateName({...taxi,bookingSource:undefined}),'appointment_notice_london_taxi_v3');
 });
 test('Taxi template bodies contain only Taxi branding',()=>{
  const templates=readFileSync(new URL('../TAXI-WHATSAPP-TEMPLATES.md',import.meta.url),'utf8');
  assert.match(templates,/taxi_driver_medicals_london_taxi/);assert.match(templates,/taxi_driver_medicals_leicester_taxi/);assert.doesNotMatch(templates,/Pro Driver Medicals/);assert.match(templates,/Taxi Driver Medicals/);
 });
 
-test('Taxi WhatsApp requests use the UK English templates without changing other sites',async()=>{
+test('Revised WhatsApp requests use English and preserve four booking variables',async()=>{
  let payload;
  const context=vm.createContext({bookingBrand,clinicId:()=> 'greenwich',normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en'},fetch:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({messages:[{id:'test'}]})}}});
  vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappBookingConfirmation(')),context);
  await context.sendWhatsappAppointmentMessage(taxi,'confirmation',null);
- assert.equal(payload.template.language.code,'en_GB');
+ assert.equal(payload.template.language.code,'en');
  assert.equal(payload.template.components[0].parameters.length,4);
  await context.sendWhatsappAppointmentMessage({...taxi,bookingSource:undefined},'confirmation',null);
  assert.equal(payload.template.language.code,'en');
@@ -79,11 +79,11 @@ test('Taxi WhatsApp requests use the UK English templates without changing other
 
 test('London replacement uses the approved legacy template only on a definite pending-template rejection',async()=>{
  const requests=[];let failureCode=132001;
- const context=vm.createContext({bookingBrand,clinicId:()=> 'greenwich',normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en'},fetch:async(_url,options)=>{const payload=JSON.parse(options.body);requests.push(payload);return payload.template.name.endsWith('_v2')?{ok:false,status:400,json:async()=>({error:{code:failureCode}})}:{ok:true,json:async()=>({messages:[{id:'legacy'}]})}}});
+ const context=vm.createContext({bookingBrand,clinicId:()=> 'greenwich',normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en'},fetch:async(_url,options)=>{const payload=JSON.parse(options.body);requests.push(payload);return /_v[23]$/.test(payload.template.name)?{ok:false,status:400,json:async()=>({error:{code:failureCode}})}:{ok:true,json:async()=>({messages:[{id:'legacy'}]})}}});
  vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappBookingConfirmation(')),context);
  const appointment={...taxi,bookingSource:'prodrivermedicals.com'};
  assert.equal(await context.sendWhatsappAppointmentMessage(appointment,'reminder','tomorrow'),'legacy');
- assert.deepEqual(requests.map(x=>x.template.name),['appointment_notice_london_taxi_v2','appointment_notice_london_taxi']);
+ assert.deepEqual(requests.map(x=>x.template.name),['appointment_notice_london_taxi_v3','appointment_notice_london_taxi_v2','appointment_notice_london_taxi']);
  assert.equal(requests[1].template.components[0].parameters[1].text,'Taxi medical');
  failureCode=131000;requests.length=0;
  await assert.rejects(context.sendWhatsappAppointmentMessage(appointment,'reminder','tomorrow'),/WhatsApp API returned/);
@@ -91,3 +91,18 @@ test('London replacement uses the approved legacy template only on a definite pe
 });
 
 
+
+test('Taxi fallback preserves brand and original UK English language only on missing template',async()=>{
+ const requests=[];
+ const context=vm.createContext({bookingBrand,clinicId:()=> 'leicester',normaliseWhatsappNumber:()=> '447501762582',displayAppointmentDate:x=>x,whatsappConfig:{phoneNumberId:'test',accessToken:'test',language:'en'},fetch:async(_url,options)=>{const p=JSON.parse(options.body);requests.push(p);return p.template.name.endsWith('_v2')?{ok:false,status:400,json:async()=>({error:{code:132001}})}:{ok:true,json:async()=>({messages:[{id:'accepted'}]})}}});
+ vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappBookingConfirmation(')),context);
+ assert.equal(await context.sendWhatsappAppointmentMessage(taxi,'confirmation',null),'accepted');
+ assert.deepEqual(requests.map(x=>[x.template.name,x.template.language.code]),[['taxi_driver_medicals_leicester_taxi_v2','en'],['taxi_driver_medicals_leicester_taxi','en_GB']]);
+});
+test('revised routing covers both taxi clinics and Greenwich D4 without changing Leicester D4',()=>{
+ const c=vm.createContext({bookingBrand,clinicId:x=>x,whatsappConfig:{language:'en'}});
+ vm.runInContext(source.slice(source.indexOf('function isTaxiMedical('),source.indexOf('async function sendWhatsappAppointmentMessage(')),c);
+ assert.equal(c.whatsappTemplateName({...taxi,bookingSource:undefined,clinicId:'leicester'}),'appointment_notice_leicester_taxi_v2');
+ assert.equal(c.whatsappTemplateName({...taxi,bookingSource:undefined,medicalType:'Bus / Coach',clinicId:'greenwich'}),'appointment_notice_london_other_v2');
+ assert.equal(c.whatsappTemplateName({...taxi,bookingSource:undefined,medicalType:'HGV / LGV',clinicId:'leicester'}),'appointment_notice_leicester_other');
+});

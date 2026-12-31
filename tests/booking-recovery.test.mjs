@@ -160,8 +160,8 @@ test('WhatsApp reminders use London time, the 36-hour rule and quiet hours', () 
   assert.equal(movedAdvance.reminder.leadTimeHours, 24);
   assert.equal(movedAdvance.reminder.at.toISOString(), '2027-06-09T09:00:00.000Z');
   assert.equal(context.normaliseWhatsappNumber('07501 762 582'), '447501762582');
-  assert.equal(context.whatsappTemplateName({ clinic: 'Leicester Clinic', medicalType: 'Taxi / private-hire medical' }), 'appointment_notice_leicester_taxi');
-  assert.equal(context.whatsappTemplateName({ clinic: 'London Clinic', medicalType: 'Bus / coach medical' }), 'appointment_notice_london_other');
+  assert.equal(context.whatsappTemplateName({ clinic: 'Leicester Clinic', medicalType: 'Taxi / private-hire medical' }), 'appointment_notice_leicester_taxi_v2');
+  assert.equal(context.whatsappTemplateName({ clinic: 'London Clinic', medicalType: 'Bus / coach medical' }), 'appointment_notice_london_other_v2');
 });
 
 test('appointment slots run every 30 minutes from 9am through 10pm', () => {
