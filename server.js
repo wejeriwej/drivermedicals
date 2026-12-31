@@ -2273,10 +2273,10 @@ async function deliverAppointmentEmails(appointment, appointmentRef) {
   const discountRow = discount > 0
     ? `<tr><td>Promotion discount</td><td>−£${(discount / 100).toFixed(2)}</td></tr>`
     : "";
-  const records = getRecordsGuidance(appointment);
   const medicalType = String(appointment.medicalType || "");
   const isTaxi = /\b(?:taxi|pco|private[ -]hire)\b/i.test(medicalType);
-  const customerRecords = !isTaxi && /\b(?:hgv|lgv|bus|coach|pcv)\b/i.test(medicalType) ? null : records;
+  const records = !isTaxi && /\b(?:hgv|lgv|bus|coach|pcv|d4)\b/i.test(medicalType)
+    ? null : getRecordsGuidance(appointment);
   const customerName = `${escapeHtml(appointment.firstName)} ${escapeHtml(appointment.lastName)}`;
   const clinic = clinicDetails(appointment.clinic);
   const appointmentPrice = (Number(appointment.appointmentPrice ?? 4900) / 100).toFixed(2);
@@ -2298,7 +2298,7 @@ async function deliverAppointmentEmails(appointment, appointmentRef) {
         brandName: brand.name,
         title: "Your appointment is confirmed",
         preview: `Dear ${customerName}, your ${brand.medicalLabel} appointment is confirmed.`,
-        content: `${appointmentDetails}${customerRecords ? recordsRequirementHtml(appointment, customerRecords) : ""}${appointmentChecklistHtml(appointment, customerRecords)}${customerRecords ? recordsRequestHtml(appointment, customerRecords) : ""}${parkingNoticeHtml(appointment)}`
+        content: `${appointmentDetails}${records ? recordsRequirementHtml(appointment, records) : ""}${appointmentChecklistHtml(appointment, records)}${records ? recordsRequestHtml(appointment, records) : ""}${parkingNoticeHtml(appointment)}`
       })
     });
       customerSent = true;
@@ -2335,7 +2335,7 @@ async function deliverAppointmentEmails(appointment, appointmentRef) {
               ? "PDM Leicester"
               : Number(appointment.paidAmount || 0) > 0 ? "New paid appointment" : "New appointment",
             preview: `<strong>${customerName}</strong><br>${escapeHtml(appointment.email)} · ${escapeHtml(appointment.phone)}${addressLine}`,
-            content: `${adminSource}${appointmentDetails}${recordsRequirementHtml(appointment, records)}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
+            content: `${adminSource}${appointmentDetails}${records ? recordsRequirementHtml(appointment, records) : ""}${appointmentChecklistHtml(appointment, records)}${parkingNoticeHtml(appointment)}`
           })
         });
         sentRecipients.add(recipient.toLowerCase());

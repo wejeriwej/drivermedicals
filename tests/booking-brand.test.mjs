@@ -33,6 +33,32 @@ test('other sites retain existing branding and sender',async()=>{
  const h=emailContext();await h.send({...taxi,bookingSource:'hgvdrivermedicals.com'});
  assert.equal(h.sent[0].senderName,'Pro Driver Medicals');assert.equal(h.sent[0].senderEmail,'admin@prodrivermedicals.com');assert.match(h.sent[0].html,/Pro Driver Medicals/);
 });
+
+test('HGV, bus, coach and D4 confirmations omit the entire records box in customer and admin copies',async()=>{
+ for (const medicalType of ['HGV / LGV Medical','Bus / Coach Medical','PCV Medical','D4 Medical']) {
+  for (const bookingSource of ['prodrivermedicals.com','hgvdrivermedicals.com']) {
+   const h=emailContext();await h.send({...taxi,medicalType,bookingSource,council:''});
+   assert.ok(h.sent.length>1);
+   for (const email of h.sent) {
+    assert.doesNotMatch(email.html,/RECORDS REQUIRED|Recent GP medical summary|border:4px solid #c74412|Open email app to request records|<strong[^>]*>Medical records<\/strong>/i);
+    assert.match(email.html,/Form of ID/);
+   }
+  }
+ }
+});
+
+test('taxi confirmations retain their records box in customer and admin copies across both brands',async()=>{
+ for (const bookingSource of ['prodrivermedicals.com','taxidrivermedicals.com']) {
+  for (const medicalType of ['Taxi / Private-Hire Medical','Taxi and HGV medical','PCO Medical']) {
+   const h=emailContext();await h.send({...taxi,medicalType,bookingSource});
+   for (const email of h.sent) {
+    assert.match(email.html,/RECORDS REQUIRED/);
+    assert.match(email.html,/border:4px solid #c74412/);
+    assert.match(email.html,/<strong[^>]*>Medical records<\/strong>/);
+   }
+  }
+ }
+});
 test('email provider request sets actual From and Reply-To to the Taxi mailbox',async()=>{
  let payload;const context=vm.createContext({process:{env:{BREVO_API_KEY:'test-key'}},bookingSenderEmail:'admin@prodrivermedicals.com',bookingEmailTransport:null,fetch:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({messageId:'test'})}}});
  vm.runInContext(source.slice(source.indexOf('async function sendBookingEmail('),source.indexOf('const app = express')),context);
