@@ -5,10 +5,10 @@ export function bookingBrand(appointment = {}) {
   const taxi = taxiSources.has(source);
   if (hgvSources.has(source)) return {
     taxi: false, hgv: true, name: 'HGV Driver Medicals', email: null,
-    domain: 'hgvdrivermedicals.com', calendarLabel: 'Driver medical', medicalLabel: 'driver medical'
+    domain: 'hgvdrivermedicals.com', calendarLabel: 'HGV Medical', calendarColorId: '9', medicalLabel: 'driver medical'
   };
   return taxi ? {
     taxi: true, name: 'Taxi Driver Medicals', email: 'info@taxidrivermedicals.com',
-    domain: 'taxidrivermedicals.com', calendarLabel: 'Taxi Medical', medicalLabel: 'taxi medical'
-  } : { taxi: false, name: 'Pro Driver Medicals', email: null, domain: 'prodrivermedicals.com', calendarLabel: 'Driver medical', medicalLabel: 'driver medical' };
+    domain: 'taxidrivermedicals.com', calendarLabel: 'Taxi Medicals', calendarColorId: '6', medicalLabel: 'taxi medical'
+  } : { taxi: false, name: 'Pro Driver Medicals', email: null, domain: 'prodrivermedicals.com', calendarLabel: 'Driver medical', calendarColorId: '10', medicalLabel: 'driver medical' };
 }

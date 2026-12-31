@@ -1880,6 +1880,7 @@ async function updateRescheduledCalendarEvent(appointment, appointmentRef) {
         method: "PATCH", params: { sendUpdates: "none" },
         data: {
           summary: `${bookingBrand(appointment).calendarLabel} – ${appointment.firstName} ${appointment.lastName}`,
+          colorId: bookingBrand(appointment).calendarColorId,
           start: { dateTime: calendarDateTime(appointment.date, appointment.time), timeZone: "Europe/London" },
           end: { dateTime: calendarDateTime(appointment.date, appointment.time, duration), timeZone: "Europe/London" }
         }
@@ -1922,7 +1923,7 @@ async function createAppointmentCalendarEvent(appointment, appointmentRef) {
       id: eventId,
       summary: `${brand.calendarLabel} – ${appointment.firstName} ${appointment.lastName}`,
       description: description + sourceDetails,
-      ...(clinic.id === "leicester" ? { colorId: "5" } : {}),
+      colorId: brand.calendarColorId,
       location: clinic.address,
       start: {
         dateTime: calendarDateTime(appointment.date, appointment.time),
@@ -1942,7 +1943,7 @@ async function createAppointmentCalendarEvent(appointment, appointmentRef) {
         ]
       },
       extendedProperties: {
-        private: { appointmentId: appointmentRef.id, source: brand.taxi ? "taxi-driver-medicals" : "pro-driver-medicals" }
+        private: { appointmentId: appointmentRef.id, source: brand.hgv ? "hgv-driver-medicals" : brand.taxi ? "taxi-driver-medicals" : "pro-driver-medicals" }
       }
     };
 
@@ -2004,6 +2005,39 @@ async function backfillUpcomingCalendarEvents() {
     if (missing.length) console.log(`Backfilled ${synced} of ${missing.length} upcoming appointment calendar event(s)`);
   } catch (error) {
     console.error("Unable to backfill upcoming appointment calendar events:", error.message);
+  }
+}
+
+async function backfillUpcomingCalendarBranding() {
+  if (!bookingCalendarAuth) return;
+  const today = londonNow().date;
+  let updated = 0;
+  try {
+    const snapshot = await admin.firestore().collection("appointments").get();
+    for (const document of snapshot.docs) {
+      const eligible = appointment => appointment.status === "confirmed"
+        && appointment.googleCalendarEventId && appointment.calendarBrandingVersion !== 1
+        && isDateKey(appointment.date) && appointment.date >= today;
+      if (!eligible(document.data())) continue;
+      try {
+        await cancellations.effect(document.ref, async appointment => {
+          if (!eligible(appointment)) return;
+          const brand = bookingBrand(appointment);
+          await bookingCalendarAuth.request({
+            url: "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(bookingCalendarId) + "/events/" + encodeURIComponent(appointment.googleCalendarEventId),
+            method: "PATCH", params: { sendUpdates: "none" },
+            data: { summary: brand.calendarLabel + " – " + appointment.firstName + " " + appointment.lastName, colorId: brand.calendarColorId }
+          });
+          await document.ref.update({ calendarBrandingVersion: 1 });
+          updated += 1;
+        });
+      } catch (error) {
+        console.error("Unable to update appointment calendar branding:", document.id, error.message);
+      }
+    }
+    console.log("Updated calendar branding for " + updated + " upcoming appointment(s)");
+  } catch (error) {
+    console.error("Unable to backfill calendar branding:", error.message);
   }
 }
 
@@ -2777,7 +2811,10 @@ app.get("/health", (req, res) => {
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`✅ Server running on http://localhost:${port}`);
-  setTimeout(() => backfillUpcomingCalendarEvents(), 5000);
+  setTimeout(async () => {
+    await backfillUpcomingCalendarEvents();
+    await backfillUpcomingCalendarBranding();
+  }, 5000);
   const retryCancellations = () => retryCancelledCalendarEvents().catch(error => console.error("Calendar cancellation retry failed:", error.message));
   setTimeout(retryCancellations, 6000);
   setInterval(retryCancellations, 60000).unref();

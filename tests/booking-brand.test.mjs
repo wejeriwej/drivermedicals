@@ -70,12 +70,12 @@ test('Taxi messages cannot silently fall back to the Pro Gmail sender',async()=>
  vm.runInContext(source.slice(source.indexOf('async function sendBookingEmail('),source.indexOf('const app = express')),context);
  await assert.rejects(context.sendBookingEmail({to:'customer@example.com',senderEmail:'info@taxidrivermedicals.com'}),/verified sender/);
 });
-test('Taxi calendar creation uses Taxi Medical while sharing the same calendar',async()=>{
+test('Taxi calendar creation uses Taxi Medicals while sharing the same calendar',async()=>{
  const requests=[];const firestore=Object.assign(()=>{}, {FieldValue:{serverTimestamp:()=>123,delete:()=>null}});
  const context=vm.createContext({bookingBrand,bookingCalendarAuth:{request:async r=>requests.push(r)},bookingCalendarId:'shared-calendar',calendarEventId:()=> 'existing-booking-event',calendarDateTime:()=> '2027-01-05T10:00:00',clinicDetails:()=>({id:'greenwich',address:'5 Peyton Place'}),admin:{firestore},console});
  vm.runInContext(source.slice(source.indexOf('async function createAppointmentCalendarEvent('),source.indexOf('async function backfillUpcomingCalendarEvents(')),context);
  assert.equal(await context.createAppointmentCalendarEvent(taxi,{id:'booking',update:async()=>{}}),true);
- assert.equal(requests[0].data.summary,'Taxi Medical – Test Customer');assert.equal(requests[0].data.id,'existing-booking-event');assert.equal(requests[0].params.sendUpdates,'none');
+ assert.equal(requests[0].data.summary,'Taxi Medicals – Test Customer');assert.equal(requests[0].data.id,'existing-booking-event');assert.equal(requests[0].params.sendUpdates,'none');
 });
 test('Taxi WhatsApp template routing is separate for both clinics',()=>{
  const context=vm.createContext({bookingBrand,clinicId:x=>String(x).toLowerCase().includes('leicester')?'leicester':'greenwich'});
