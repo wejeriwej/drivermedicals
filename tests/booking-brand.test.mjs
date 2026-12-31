@@ -165,3 +165,13 @@ test('HGV WhatsApp uses its own English templates for both clinics and never fal
  await assert.rejects(c.sendWhatsappAppointmentMessage({...taxi,bookingSource:'hgvdrivermedicals.com'},'reminder','tomorrow'),/WhatsApp API returned/);
  assert.equal(requests.length,1);
 });
+
+test('HGV mail uses its verified From and Reply-To in the authenticated Brevo account',async()=>{
+ let payload,headers;
+ const c=vm.createContext({process:{env:{TAXI_BREVO_API_KEY:'shared-verified-account',BREVO_API_KEY:'pro-account'}},bookingSenderEmail:'admin@prodrivermedicals.com',bookingEmailTransport:null,fetch:async(_url,options)=>{payload=JSON.parse(options.body);headers=options.headers;return {ok:true,json:async()=>({messageId:'test'})}}});
+ vm.runInContext(source.slice(source.indexOf('async function sendBookingEmail('),source.indexOf('const app = express')),c);
+ await c.sendBookingEmail({to:'customer@example.com',html:'Test',senderName:'HGV Driver Medicals',senderEmail:'info@hgvdrivermedicals.com'});
+ assert.equal(headers['api-key'],'shared-verified-account');
+ assert.deepEqual(payload.sender,{name:'HGV Driver Medicals',email:'info@hgvdrivermedicals.com'});
+ assert.equal(payload.replyTo.email,'info@hgvdrivermedicals.com');
+});

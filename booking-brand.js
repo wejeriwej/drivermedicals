@@ -4,7 +4,7 @@ export function bookingBrand(appointment = {}) {
   const source = String(appointment.bookingSource || '').toLowerCase().replace(/\/$/, '');
   const taxi = taxiSources.has(source);
   if (hgvSources.has(source)) return {
-    taxi: false, hgv: true, name: 'HGV Driver Medicals', email: null,
+    taxi: false, hgv: true, name: 'HGV Driver Medicals', email: 'info@hgvdrivermedicals.com',
     domain: 'hgvdrivermedicals.com', calendarLabel: 'HGV Medical', calendarColorId: '9', medicalLabel: 'driver medical'
   };
   return taxi ? {

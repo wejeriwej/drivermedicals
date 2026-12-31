@@ -13,7 +13,7 @@ for(const [bookingSource,label,color] of [['hgvdrivermedicals.com','HGV Medical'
   const ref={id:'booking',update:async()=>{}};
   assert.equal(await c.createAppointmentCalendarEvent({...appointment,bookingSource},ref),true);
   assert.equal(await c.updateRescheduledCalendarEvent({...appointment,bookingSource,googleCalendarEventId:'event'},ref),true);
-  for(const r of requests){assert.equal(r.data.summary,label+' – Alex Example');assert.equal(r.data.colorId,color);assert.equal(r.params.sendUpdates,'none');}
+  for(const r of requests){assert.equal(r.data.summary,label+' – Alex Example');assert.equal(r.data.colorId,'5');assert.equal(r.params.sendUpdates,'none');}
  });
 }
 test('upcoming branding migration skips past, cancelled, missing and already updated events; patches only presentation',async()=>{
@@ -24,12 +24,12 @@ test('upcoming branding migration skips past, cancelled, missing and already upd
   ['past',{...appointment,date:'2026-01-01',googleCalendarEventId:'past-event'}],
   ['cancelled',{...appointment,status:'cancelled',googleCalendarEventId:'cancelled-event'}],
   ['missing',appointment],
-  ['updated',{...appointment,calendarBrandingVersion:1,googleCalendarEventId:'done'}]
+  ['updated',{...appointment,calendarBrandingVersion:2,googleCalendarEventId:'done'}]
  ].map(([id,a])=>({id,data:()=>a,ref:{id,update:async u=>updates.push([id,u])}}));
- const c=vm.createContext({bookingBrand,bookingCalendarAuth:{request:async r=>requests.push(r)},bookingCalendarId:'shared',londonNow:()=>({date:'2027-01-01'}),isDateKey:()=>true,admin:{firestore:()=>({collection:()=>({get:async()=>({docs})})})},cancellations:{effect:async(ref,fn)=>fn(docs.find(d=>d.id===ref.id).data())},console});
+ const c=vm.createContext({bookingBrand,clinicId:x=>x,bookingCalendarAuth:{request:async r=>requests.push(r)},bookingCalendarId:'shared',londonNow:()=>({date:'2027-01-01'}),isDateKey:()=>true,admin:{firestore:()=>({collection:()=>({get:async()=>({docs})})})},cancellations:{effect:async(ref,fn)=>fn(docs.find(d=>d.id===ref.id).data())},console});
  vm.runInContext(source.slice(source.indexOf('async function backfillUpcomingCalendarBranding('),source.indexOf('const whatsappConfig')),c);
  await c.backfillUpcomingCalendarBranding();
  assert.equal(requests.length,2);assert.equal(updates.length,2);
- assert.deepEqual(requests.map(r=>r.data.colorId),['9','6']);
+ assert.deepEqual(requests.map(r=>r.data.colorId),['5','5']);
  for(const r of requests){assert.equal(r.params.sendUpdates,'none');assert.deepEqual(Object.keys(r.data).sort(),['colorId','summary']);}
 });

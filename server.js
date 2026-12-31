@@ -42,7 +42,9 @@ async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Me
   const recipients = Array.isArray(to) ? to : [to];
   const apiKey = senderEmail === "info@taxidrivermedicals.com"
     ? process.env.TAXI_BREVO_API_KEY || process.env.BREVO_API_KEY
-    : process.env.BREVO_API_KEY;
+    : senderEmail === "info@hgvdrivermedicals.com"
+      ? process.env.HGV_BREVO_API_KEY || process.env.TAXI_BREVO_API_KEY || process.env.BREVO_API_KEY
+      : process.env.BREVO_API_KEY;
 
   // Render cannot reliably establish Gmail SMTP connections. Prefer Brevo's
   // HTTPS API whenever it is configured, then retain Gmail as a fallback.
@@ -71,7 +73,7 @@ async function sendBookingEmail({ to, subject, html, senderName = "Pro Driver Me
     return response.json();
   }
 
-  if (senderEmail === "info@taxidrivermedicals.com") throw new Error("Taxi Driver Medicals requires the verified sender in the HTTPS email provider");
+  if (["info@taxidrivermedicals.com", "info@hgvdrivermedicals.com"].includes(senderEmail)) throw new Error("This booking brand requires the verified sender in the HTTPS email provider");
   if (bookingEmailTransport) {
     return bookingEmailTransport.sendMail({
       to: recipients,
@@ -1880,7 +1882,7 @@ async function updateRescheduledCalendarEvent(appointment, appointmentRef) {
         method: "PATCH", params: { sendUpdates: "none" },
         data: {
           summary: `${bookingBrand(appointment).calendarLabel} – ${appointment.firstName} ${appointment.lastName}`,
-          colorId: bookingBrand(appointment).calendarColorId,
+          colorId: clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "5" : bookingBrand(appointment).calendarColorId,
           start: { dateTime: calendarDateTime(appointment.date, appointment.time), timeZone: "Europe/London" },
           end: { dateTime: calendarDateTime(appointment.date, appointment.time, duration), timeZone: "Europe/London" }
         }
@@ -1923,7 +1925,7 @@ async function createAppointmentCalendarEvent(appointment, appointmentRef) {
       id: eventId,
       summary: `${brand.calendarLabel} – ${appointment.firstName} ${appointment.lastName}`,
       description: description + sourceDetails,
-      colorId: brand.calendarColorId,
+      colorId: clinic.id === "leicester" ? "5" : brand.calendarColorId,
       location: clinic.address,
       start: {
         dateTime: calendarDateTime(appointment.date, appointment.time),
@@ -2016,7 +2018,7 @@ async function backfillUpcomingCalendarBranding() {
     const snapshot = await admin.firestore().collection("appointments").get();
     for (const document of snapshot.docs) {
       const eligible = appointment => appointment.status === "confirmed"
-        && appointment.googleCalendarEventId && appointment.calendarBrandingVersion !== 1
+        && appointment.googleCalendarEventId && appointment.calendarBrandingVersion !== 2
         && isDateKey(appointment.date) && appointment.date >= today;
       if (!eligible(document.data())) continue;
       try {
@@ -2026,9 +2028,9 @@ async function backfillUpcomingCalendarBranding() {
           await bookingCalendarAuth.request({
             url: "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(bookingCalendarId) + "/events/" + encodeURIComponent(appointment.googleCalendarEventId),
             method: "PATCH", params: { sendUpdates: "none" },
-            data: { summary: brand.calendarLabel + " – " + appointment.firstName + " " + appointment.lastName, colorId: brand.calendarColorId }
+            data: { summary: brand.calendarLabel + " – " + appointment.firstName + " " + appointment.lastName, colorId: clinicId(appointment.clinicId || appointment.clinic) === "leicester" ? "5" : brand.calendarColorId }
           });
-          await document.ref.update({ calendarBrandingVersion: 1 });
+          await document.ref.update({ calendarBrandingVersion: 2 });
           updated += 1;
         });
       } catch (error) {
